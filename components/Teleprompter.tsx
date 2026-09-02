@@ -15,6 +15,10 @@ export default function Teleprompter() {
   const [mode, setMode] = useState<Mode>("continuous");
   const [playing, setPlaying] = useState(false);
 
+  // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
+  // 不可用（iOS Safari）降级为隐藏顶栏+控制面板的沉浸式布局。
+  const [immersive, setImmersive] = useState(false);
+
   // UI toggles
   const [panelOpen, setPanelOpen] = useState(true);   // settings dock expanded
   const [inputOpen, setInputOpen] = useState(false);  // script editor overlay
@@ -199,6 +203,53 @@ export default function Teleprompter() {
     else pagViewRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [mode]);
 
+  // ---- 全屏 (fullscreen / immersive reading) ----
+  const getFsEl = (): Element | null =>
+    document.fullscreenElement ||
+    (document as unknown as { webkitFullscreenElement?: Element }).webkitFullscreenElement ||
+    null;
+
+  async function toggleFullscreen(): Promise<void> {
+    try {
+      if (getFsEl()) {
+        const d = document as unknown as { exitFullscreen?: () => Promise<void>; webkitExitFullscreen?: () => void };
+        if (d.exitFullscreen) await d.exitFullscreen();
+        else d.webkitExitFullscreen?.();
+        // fullscreenchange listener flips immersive → false
+      } else {
+        const el = document.documentElement as unknown as {
+          requestFullscreen?: (o?: { navigationUI?: string }) => Promise<void>;
+          webkitRequestFullscreen?: () => void;
+        };
+        if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: "hide" });
+        else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+        else setImmersive(true); // no API at all (iOS) → immersive chrome-hide fallback
+      }
+    } catch {
+      setImmersive(true); // API refused (no gesture / denied) — still give the user the clean reading view
+    }
+  }
+
+  function exitFullscreen(): void {
+    if (getFsEl()) {
+      const d = document as unknown as { exitFullscreen?: () => Promise<void>; webkitExitFullscreen?: () => void };
+      if (d.exitFullscreen) void d.exitFullscreen().catch(() => {});
+      else d.webkitExitFullscreen?.();
+    }
+    setImmersive(false);
+  }
+
+  // ESC / Android back / swipe-down exit → keep React state honest.
+  useEffect(() => {
+    const onChange = () => setImmersive(!!getFsEl());
+    document.addEventListener("fullscreenchange", onChange);
+    document.addEventListener("webkitfullscreenchange", onChange);
+    return () => {
+      document.removeEventListener("fullscreenchange", onChange);
+      document.removeEventListener("webkitfullscreenchange", onChange);
+    };
+  }, []);
+
   // ---- Pointer gestures on the reading viewport ----
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     downInfo.current = {
@@ -292,16 +343,36 @@ export default function Teleprompter() {
 
   // ---- Render ----
   const isWhiteBg = bg === "white";
+  const headerBtn = `rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`;
 
   return (
     <div className={`tp-root tp-bg-${bg}`}>
-      {/* Top bar */}
-      <header className="flex items-center justify-between px-4 pt-[env(safe-area-inset-top)] pb-2">
-        <span className={`font-orbitron text-xs tracking-widest ${isWhiteBg ? "text-black/70" : "text-white/70"}`}>NEON HORIZON · 口播提词器</span>
-        <button type="button" onClick={() => setInputOpen((o) => !o)} className={`rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`}>
-          {inputOpen ? "收起输入" : "编辑稿件"}
+      {/* Top bar — hidden while reading in fullscreen/immersive mode. */}
+      {!immersive && (
+        <header className="flex items-center justify-between px-4 pt-[env(safe-area-inset-top)] pb-2">
+          <span className={`font-orbitron text-xs tracking-widest ${isWhiteBg ? "text-black/70" : "text-white/70"}`}>NEON HORIZON · 口播提词器</span>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => void toggleFullscreen()} aria-label="全屏显示" title="全屏显示文稿" className={headerBtn}>
+              ⛶ 全屏
+            </button>
+            <button type="button" onClick={() => setInputOpen((o) => !o)} className={headerBtn}>
+              {inputOpen ? "收起输入" : "编辑稿件"}
+            </button>
+          </div>
+        </header>
+      )}
+
+      {/* Floating exit — only in immersive reading. Unobtrusive corner pill. */}
+      {immersive && (
+        <button
+          type="button"
+          onClick={exitFullscreen}
+          aria-label="退出全屏"
+          className="fixed right-3 top-[calc(0.5rem+env(safe-area-inset-top))] z-50 rounded-full border border-white/25 bg-black/35 px-3 py-1.5 text-xs text-white/60 backdrop-blur active:scale-95"
+        >
+          ✕ 退出全屏
         </button>
-      </header>
+      )}
 
       {/* Reading viewport — gestures live here; mirror flips this layer only.
           In paging mode the viewport itself is the scroller (overflow-y + snap). */}
@@ -333,7 +404,8 @@ export default function Teleprompter() {
         )}
       </div>
 
-      {/* Control dock (always readable — outside the mirror-flip layer) */}
+      {/* Control dock (outside the mirror-flip layer) — hidden in immersive reading. */}
+      {!immersive && (
       <footer className="px-4 pb-[env(safe-area-inset-bottom)]">
         {panelOpen && (
           <ControlsPanel
@@ -363,6 +435,7 @@ export default function Teleprompter() {
           </button>
         )}
       </footer>
+      )}
     </div>
   );
 }
