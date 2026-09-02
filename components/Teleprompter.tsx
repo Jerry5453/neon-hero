@@ -1,0 +1,368 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import ScriptInput from "./ScriptInput";
+import ControlsPanel, { type Bg, type Mode } from "./ControlsPanel";
+import { createScroller, type Scroller } from "@/lib/scrollEngine";
+import { saveState, loadState } from "@/lib/persist";
+
+export default function Teleprompter() {
+  const [scriptText, setScriptText] = useState("");
+  const [wpm, setWpm] = useState(160);
+  const [fontSizePx, setFontSizePx] = useState(32);
+  const [mirror, setMirror] = useState(false);
+  const [bg, setBg] = useState<Bg>("black");
+  const [mode, setMode] = useState<Mode>("continuous");
+  const [playing, setPlaying] = useState(false);
+
+  // UI toggles
+  const [panelOpen, setPanelOpen] = useState(true);   // settings dock expanded
+  const [inputOpen, setInputOpen] = useState(false);  // script editor overlay
+
+  // DOM + engine refs (continuous mode)
+  const contElRef = useRef<HTMLDivElement | null>(null);
+  const pagViewRef = useRef<HTMLDivElement | null>(null);
+  const scrollerRef = useRef<Scroller | null>(null);
+
+  // Latest-value mirrors so the rAF loop & pointer handlers never go stale.
+  const settingsRef = useRef({ wpm, fontSizePx });
+  const modeRef = useRef(mode);
+  const playingRef = useRef(playing);
+
+  // Persisted non-volatile fields mirrored every render — the persist closures
+  // below only read refs, so their effects can be built once and never go stale.
+  const persistDataRef = useRef({ mirror: false, bg: "black" as Bg, mode: "continuous" as Mode, scriptText: "" });
+  persistDataRef.current = { mirror, bg, mode, scriptText };
+
+  // One-shot restore of the saved position (px). Set on mount from loadState();
+  // consumed once when [mode, scriptText] have both settled (engine + content ready).
+  const pendingRestoreOffsetRef = useRef<number | null>(null);
+  // Continuous offset kept across in-session mode switches (paging has no engine offset).
+  const lastOffsetRef = useRef(0);
+
+  // Gesture state
+  const downInfo = useRef<{ x: number; y: number; t: number; baseOffset: number; moved: boolean } | null>(null);
+  const lastTapT = useRef(0);
+  const singleTapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // ---- Mirror latest values into refs (so rAF / handlers read fresh) ----
+  useEffect(() => {
+    settingsRef.current = { wpm, fontSizePx };
+    scrollerRef.current?.updateParams(settingsRef.current);
+  }, [wpm, fontSizePx]);
+  useEffect(() => { modeRef.current = mode; }, [mode]);
+  useEffect(() => { playingRef.current = playing; }, [playing]);
+
+  // ---- One-shot restore on mount: settings + text from the last session.
+  // Runs before the engine effect below (declaration order), so the first scroller
+  // is created with fresh content. Saved mode/offset land via state + pending ref.
+  useEffect(() => {
+    const saved = loadState();
+    if (!saved) return;
+    if (typeof saved.wpm === "number") setWpm(saved.wpm);
+    if (typeof saved.fontSizePx === "number") setFontSizePx(saved.fontSizePx);
+    if (typeof saved.mirror === "boolean") setMirror(saved.mirror);
+    if (saved.bg) setBg(saved.bg);
+    if (saved.mode && saved.mode !== modeRef.current) {
+      setMode(saved.mode); // re-render switches the viewport; engine effect follows.
+    }
+    if (typeof saved.scriptText === "string" && saved.scriptText.length > 0) {
+      setScriptText(saved.scriptText);
+    }
+    pendingRestoreOffsetRef.current = typeof saved.offsetPx === "number" ? Math.max(0, saved.offsetPx) : 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Create the continuous-scroll engine, scoped to mode (T1.2/1.3).
+  // Continuous: tp-text exists → create scroller + restore its offset on remount.
+  // Paging: el is null → early-return; saved position applies via pagView below.
+  useEffect(() => {
+    const el = contElRef.current;
+    if (!el) return;
+
+    const scroller = createScroller(el, settingsRef.current, {
+      onAutoPause: () => setPlaying(false), // engine hit the end → flip button state honest.
+    });
+    scrollerRef.current = scroller;
+
+    // Returning from paging this session: bring back where continuous was parked.
+    if (mode === "continuous") {
+      requestAnimationFrame(() => scroller.setOffsetPx(lastOffsetRef.current));
+    }
+
+    return () => {
+      lastOffsetRef.current = scroller.getOffsetPx();
+      scroller.dispose();
+      scrollerRef.current = null;
+    };
+  }, [mode]);
+
+  // ---- Apply the restored position once content + engine are ready (T1.2/1.3).
+  // Waits a frame so layout settles after text/mode changes before measuring.
+  useEffect(() => {
+    const px = pendingRestoreOffsetRef.current;
+    if (px === null) return;
+    const id = requestAnimationFrame(() => {
+      if (modeRef.current === "continuous") {
+        const s = scrollerRef.current;
+        if (s && contElRef.current) {
+          s.setOffsetPx(px);
+          lastOffsetRef.current = px;
+          pendingRestoreOffsetRef.current = null; // consume once
+        }
+      } else if (modeRef.current === "paging" && pagViewRef.current) {
+        // Saved offset for paging is a scrollTop value.
+        const v = pagViewRef.current;
+        requestAnimationFrame(() => {
+          v.scrollTop = px;
+          pendingRestoreOffsetRef.current = null;
+        });
+      }
+    });
+    return () => cancelAnimationFrame(id);
+  }, [mode, scriptText]);
+
+  // ---- Play/pause driven by state (only meaningful in continuous mode) ----
+  useEffect(() => {
+    const s = scrollerRef.current;
+    if (!s) return;
+    if (playing && mode === "continuous") s.play();
+    else s.pause();
+  }, [playing, mode]);
+
+  // ---- Auto-pause when the tab goes to background (drafted via web-Qwen) ----
+  const wasPlayingBeforeHiddenRef = useRef(false);
+  useEffect(() => {
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        wasPlayingBeforeHiddenRef.current = playingRef.current && modeRef.current === "continuous";
+        if (playingRef.current) {
+          scrollerRef.current?.pause();
+          setPlaying(false);
+        }
+        return;
+      }
+      if (document.visibilityState === "visible" && wasPlayingBeforeHiddenRef.current) {
+        wasPlayingBeforeHiddenRef.current = false;
+        if (modeRef.current !== "continuous") return; // paging: never auto-resume
+        setPlaying(true); // the [playing, mode] effect resumes the scroller.
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, []);
+
+  // ---- Persist: interval built once + pagehide / visibility-hidden / beforeunload fallbacks (T1.7).
+  // Reads offsetPx live from the engine/viewport each call so mid-scroll saves are accurate.
+  useEffect(() => {
+    const persist = () => {
+      const d = persistDataRef.current;
+      saveState({
+        offsetPx: modeRef.current === "continuous"
+          ? (scrollerRef.current?.getOffsetPx() ?? 0)
+          : (pagViewRef.current?.scrollTop ?? 0),
+        wpm: settingsRef.current.wpm,
+        fontSizePx: settingsRef.current.fontSizePx,
+        mirror: d.mirror,
+        bg: d.bg,
+        mode: d.mode,
+        scriptText: d.scriptText,
+      });
+    };
+    const id = setInterval(persist, 2000);
+
+    // Safari/PWA reliability: pagehide + visibility-hidden often fire where
+    // beforeunload doesn't (iOS in particular). beforeunload kept as backstop.
+    const onHide = () => persist();
+    window.addEventListener("pagehide", onHide);
+    window.addEventListener("beforeunload", onHide);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") persist();
+    });
+
+    return () => {
+      clearInterval(id);
+      window.removeEventListener("pagehide", onHide);
+      window.removeEventListener("beforeunload", onHide);
+    };
+  }, []);
+
+  // ---- Transport helpers ----
+  const handleStep = useCallback((dir: -1 | 1) => {
+    if (modeRef.current === "continuous") scrollerRef.current?.step(dir);
+    else pagViewRef.current?.scrollBy({ top: dir * (pagViewRef.current?.clientHeight ?? 0), behavior: "smooth" });
+  }, []);
+
+  const handleReset = useCallback(() => {
+    if (mode === "continuous") scrollerRef.current?.setOffsetPx(0);
+    else pagViewRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  }, [mode]);
+
+  // ---- Pointer gestures on the reading viewport ----
+  const onPointerDown = useCallback((e: React.PointerEvent) => {
+    downInfo.current = {
+      x: e.clientX, y: e.clientY, t: performance.now(),
+      baseOffset: scrollerRef.current?.getOffsetPx() ?? 0,
+      moved: false,
+    };
+    // Long-press → open the settings sheet.
+    longPressTimer.current = setTimeout(() => {
+      if (!downInfo.current?.moved) setPanelOpen(true);
+    }, 500);
+  }, []);
+
+  const onPointerMove = useCallback((e: React.PointerEvent) => {
+    const d = downInfo.current;
+    if (!d) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (Math.hypot(dx, dy) > 8 && !d.moved) {
+      // First real movement: cancel long-press intent. If we were playing, pause
+      // immediately (engine + React state together) so the user can scrub.
+      d.moved = true;
+      if (longPressTimer.current) clearTimeout(longPressTimer.current);
+      if (modeRef.current === "continuous" && playingRef.current) {
+        scrollerRef.current?.pause();
+        setPlaying(false);
+      }
+    }
+    // Manual scrub while paused (continuous only). Dragging down = rewind.
+    if (d.moved && modeRef.current === "continuous" && !scrollerRef.current?.isPlaying()) {
+      scrollerRef.current?.setOffsetPx(d.baseOffset - dy);
+    }
+  }, []);
+
+  // Capture the pointer during continuous-mode drags so scrub continues even as
+  // the pointer leaves the element bounds (mobile browsers do this otherwise).
+  const onPointerDownWithCapture = useCallback((e: React.PointerEvent) => {
+    if (modeRef.current === "continuous") {
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch {}
+    }
+    onPointerDown(e);
+  }, [onPointerDown]);
+
+  const onPointerUp = useCallback(() => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    const d = downInfo.current;
+    // Always clean up the press tracking.
+    downInfo.current = null;
+    if (!d) return;
+
+    const dt = performance.now() - d.t;
+    // Quick tap (<250ms, no move) → single vs double tap.
+    if (dt < 250 && !d.moved) {
+      const now = performance.now();
+      const isDouble = now - lastTapT.current < 350;
+      lastTapT.current = now;
+      if (isDouble) {
+        // Double-tap: cancel any pending single-tap timer, then step back.
+        if (singleTapTimer.current) { clearTimeout(singleTapTimer.current); singleTapTimer.current = null; }
+        handleStep(-1);
+      } else {
+        // Single tap: defer the toggle by 350ms to give a double-tap a chance.
+        if (modeRef.current !== "continuous") return; // paging: no play/pause
+        if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
+        singleTapTimer.current = setTimeout(() => {
+          if (modeRef.current === "continuous" && !playingRef.current) {
+            setPlaying(true);
+          } else if (modeRef.current === "continuous") {
+            // Already playing (e.g., resumed by visibility): toggle off.
+            scrollerRef.current?.pause();
+            setPlaying(false);
+          }
+          singleTapTimer.current = null;
+        }, 350);
+      }
+    } else {
+      // Non-tap: cancel any pending single-tap timer.
+      if (singleTapTimer.current) { clearTimeout(singleTapTimer.current); singleTapTimer.current = null; }
+    }
+  }, [handleStep]);
+
+  const onPointerCancel = useCallback(() => {
+    if (longPressTimer.current) { clearTimeout(longPressTimer.current); longPressTimer.current = null; }
+    if (singleTapTimer.current) { clearTimeout(singleTapTimer.current); singleTapTimer.current = null; }
+    downInfo.current = null;
+  }, []);
+
+  const onPointerLeave = useCallback(() => {
+    // Only cancel the long-press intent when the pointer leaves mid-press.
+    if (downInfo.current && longPressTimer.current) clearTimeout(longPressTimer.current);
+  }, []);
+
+  // ---- Render ----
+  const isWhiteBg = bg === "white";
+
+  return (
+    <div className={`tp-root tp-bg-${bg}`}>
+      {/* Top bar */}
+      <header className="flex items-center justify-between px-4 pt-[env(safe-area-inset-top)] pb-2">
+        <span className={`font-orbitron text-xs tracking-widest ${isWhiteBg ? "text-black/70" : "text-white/70"}`}>NEON HORIZON · 口播提词器</span>
+        <button type="button" onClick={() => setInputOpen((o) => !o)} className={`rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`}>
+          {inputOpen ? "收起输入" : "编辑稿件"}
+        </button>
+      </header>
+
+      {/* Reading viewport — gestures live here; mirror flips this layer only.
+          In paging mode the viewport itself is the scroller (overflow-y + snap). */}
+      <div
+        ref={mode === "paging" ? pagViewRef : undefined}
+        onPointerDown={onPointerDownWithCapture}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onPointerLeave={onPointerLeave}
+        onContextMenu={(e) => e.preventDefault()}
+        className={`tp-viewport ${mode === "paging" ? "tp-viewport--paging" : ""} ${mirror ? "tp-mirror" : ""}`}
+      >
+        {/* Continuous mode: GPU-composited text column (engine moves it). */}
+        {mode === "continuous" && (
+          <>
+            <div className="tp-guide" aria-hidden />
+            <div ref={contElRef} className="tp-text" style={{ fontSize: `${fontSizePx}px` }}>
+              {scriptText || "\n"}
+            </div>
+          </>
+        )}
+
+        {/* Paging mode: the viewport itself scrolls natively (pan-y + soft snap). */}
+        {mode === "paging" && (
+          <div className="px-[7%] py-[45vh] text-center whitespace-pre-wrap leading-normal" style={{ fontSize: `${fontSizePx}px` }}>
+            {scriptText || "\n"}
+          </div>
+        )}
+      </div>
+
+      {/* Control dock (always readable — outside the mirror-flip layer) */}
+      <footer className="px-4 pb-[env(safe-area-inset-bottom)]">
+        {panelOpen && (
+          <ControlsPanel
+            playing={playing}
+            onTogglePlay={() => setPlaying((p) => !p)}
+            wpm={wpm} setWpm={setWpm}
+            fontSizePx={fontSizePx} setFontSizePx={setFontSizePx}
+            mirror={mirror} setMirror={setMirror}
+            bg={bg} setBg={setBg}
+            mode={mode} setMode={setMode}
+            onStep={handleStep}
+            onReset={handleReset}
+          />
+        )}
+
+        {/* Script editor overlay */}
+        {inputOpen && (
+          <div className="mt-2 rounded-xl border border-white/15 bg-black/80 p-3">
+            <ScriptInput value={scriptText} onChange={(t) => setScriptText(t)} />
+          </div>
+        )}
+
+        {/* Dock toggle */}
+        {!panelOpen && (
+          <button type="button" onClick={() => setPanelOpen(true)} className="mt-2 w-full rounded-lg border border-white/20 py-1.5 text-xs hover:border-neon-cyan">
+            ⚙ 展开控制面板
+          </button>
+        )}
+      </footer>
+    </div>
+  );
+}

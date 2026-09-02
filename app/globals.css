@@ -1,0 +1,122 @@
+@import "tailwindcss";
+
+/* ============================================================
+   NEON HORIZON · 口播提词器 (Teleprompter) — global styles
+   The original neon palette + Orbitron/JetBrains Mono fonts are kept as an
+   optional theme; the default reading surface is high-contrast black.
+   ============================================================ */
+
+:root {
+  --font-orbitron: "Orbitron", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+@theme {
+  /* Neon accent palette (kept from the original hero) */
+  --color-neon-pink: #ff006e;
+  --color-neon-cyan: #00f0ff;
+  --color-bg: #0a0a0a;
+
+  --font-orbitron: "Orbitron", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+/* ---------- Teleprompter shell ---------- */
+.tp-root {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  font-family: var(--font-mono), ui-monospace, monospace;
+  overscroll-behavior: none;
+}
+
+/* Background variants (mirror + black/white/neon — all requested) */
+.tp-bg-black { background: #0a0a0a; color: #fff; }
+.tp-bg-white { background: #ffffff; color: #111; }
+
+/* Neon theme = original NEON HORIZON palette as a STATIC gradient (no WebGL,
+   zero sustained cost while reading). */
+.tp-bg-neon {
+  background:
+    radial-gradient(85% 60% at 50% -8%, rgba(255, 0, 110, 0.22), transparent 70%),
+    radial-gradient(70% 50% at 90% 110%, rgba(0, 240, 255, 0.16), transparent 70%),
+    #0a0a0a;
+  color: #fff;
+}
+
+/* Mirror mode (front-camera reading) flips the whole viewport layer horizontally
+   so on-screen text reads correctly to a front-facing lens. Flips the container
+   (not .tp-text, whose inline translateY from the scroll engine owns that slot);
+   the control dock and header stay readable for the user holding the phone. */
+.tp-viewport.tp-mirror { transform: scaleX(-1); }
+
+/* ---------- Viewport + moving text column (continuous mode) ---------- */
+.tp-viewport {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  position: relative;
+  touch-action: none; /* we handle tap / double-tap / long-press / drag manually */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none; /* suppress iOS context-menu on long text press */
+}
+
+.tp-text {
+  will-change: transform;
+  line-height: 1.5;
+  text-align: center;
+  white-space: pre-wrap;
+  margin: 0 auto;
+  max-width: 82vw;
+  /* Top padding sets where the first lines enter; bottom padding is trimmed to
+     a shorter dead-zone so the engine can auto-pause at the end of the script. */
+  padding: 45vh 7% 52vh;
+}
+
+/* Paging mode: normal scroll with soft snap (native touch scrolling) */
+.tp-viewport--paging {
+  overflow-y: auto;
+  touch-action: pan-y;
+  scroll-snap-type: y proximity;
+}
+
+/* Subtle reading guide line at vertical center. White background needs a
+   darker guide so it doesn't disappear against the light surface. */
+.tp-guide {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+
+.tp-bg-white .tp-guide {
+  background: rgba(0, 0, 0, 0.18);
+}
+
+/* Transport / utility buttons used in the control dock */
+.btn-ctl {
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  font-size: 0.8rem;
+  line-height: 1;
+}
+.btn-ctl:hover { border-color: rgba(255, 255, 255, 0.4); }
+
+/* Respect reduced-motion: drop the compositing hint (we never auto-scroll on
+   a pure-CSS animation anyway). */
+@media (prefers-reduced-motion: reduce) {
+  .tp-text { will-change: auto; }
+}

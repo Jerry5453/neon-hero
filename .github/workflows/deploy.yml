@@ -1,0 +1,56 @@
+name: Deploy NEON HORIZON Teleprompter to GitHub Pages
+
+# Builds the Next.js static export (./out) and deploys it to GitHub Pages.
+# The repo's Pages source must be set to "GitHub Actions" — once that is enabled,
+# every push to main/master rebuilds + redeploys automatically.
+#
+# NOTE: this workflow auto-deploys to the repository IT runs in, so there are no
+# username/repo placeholders to fill here. When you publish, just replace the
+# placeholder references elsewhere (README / local scripts) with YOUR_USERNAME/REPO.
+
+on:
+  push:
+    branches: [main, master]
+  # Allow manual rebuilds from the Actions tab.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: deploy-pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v3
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      # Install dependencies exactly as pinned in the committed lockfile.
+      - run: pnpm install --frozen-lockfile
+
+      # Build → static export lands in ./out/ (App Router + output:"export").
+      - run: pnpm build
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: out
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
