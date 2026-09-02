@@ -5,6 +5,8 @@ import { useRef, useState } from "react";
 interface ScriptInputProps {
   value: string;
   onChange: (text: string) => void;
+  /** Commit the draft: closes the editor and shows the script in the teleprompter window. */
+  onCommit: () => void;
 }
 
 // Refuses files beyond this size — huge documents make the rAF layout pass and
@@ -16,7 +18,7 @@ const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 //   .docx  → parsed client-side by Mammoth's extractRawText(arrayBuffer)
 //   .doc   (legacy binary Word) is NOT parseable in-browser — surfaced as an
 //           explicit error instead of silently breaking.
-export default function ScriptInput({ value, onChange }: ScriptInputProps) {
+export default function ScriptInput({ value, onChange, onCommit }: ScriptInputProps) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -78,6 +80,16 @@ export default function ScriptInput({ value, onChange }: ScriptInputProps) {
           className="rounded-md border border-white/20 px-3 py-1.5 text-xs hover:border-neon-cyan disabled:opacity-50"
         >
           {busy ? "解析中…" : "上传文档"}
+        </button>
+        {/* 显式「加载到提词器」：收起编辑器、稿件上屏并回到开头。 */}
+        <button
+          type="button"
+          onClick={onCommit}
+          disabled={!value.trim()}
+          aria-label="加载到提词器"
+          className="rounded-md bg-neon-pink px-4 py-1.5 text-xs font-bold text-white active:scale-95 disabled:opacity-40"
+        >
+          ✓ 加载到提词器
         </button>
         <input
           ref={fileRef}

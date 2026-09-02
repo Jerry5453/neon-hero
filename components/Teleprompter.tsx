@@ -18,6 +18,7 @@ export default function Teleprompter() {
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
   // 不可用（iOS Safari）降级为隐藏顶栏+控制面板的沉浸式布局。
   const [immersive, setImmersive] = useState(false);
+  const [fsNative, setFsNative] = useState(false); // true = 浏览器真的进了全屏（可隐藏其 UI）
 
   // UI toggles
   const [panelOpen, setPanelOpen] = useState(true);   // settings dock expanded
@@ -203,6 +204,17 @@ export default function Teleprompter() {
     else pagViewRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [mode]);
 
+  // 「✓ 加载到提词器」：收起编辑浮层，稿件正式上屏（回到稿首）。
+  const commitScript = useCallback(() => {
+    setInputOpen(false);
+    if (modeRef.current === "continuous") {
+      scrollerRef.current?.setOffsetPx(0);
+      lastOffsetRef.current = 0;
+    } else {
+      pagViewRef.current?.scrollTo({ top: 0 });
+    }
+  }, []);
+
   // ---- 全屏 (fullscreen / immersive reading) ----
   const getFsEl = (): Element | null =>
     document.fullscreenElement ||
@@ -237,11 +249,16 @@ export default function Teleprompter() {
       else d.webkitExitFullscreen?.();
     }
     setImmersive(false);
+    setFsNative(false);
   }
 
   // ESC / Android back / swipe-down exit → keep React state honest.
   useEffect(() => {
-    const onChange = () => setImmersive(!!getFsEl());
+    const onChange = () => {
+      const on = !!getFsEl();
+      setFsNative(on);
+      setImmersive(on);
+    };
     document.addEventListener("fullscreenchange", onChange);
     document.addEventListener("webkitfullscreenchange", onChange);
     return () => {
@@ -314,6 +331,12 @@ export default function Teleprompter() {
         if (modeRef.current !== "continuous") return; // paging: no play/pause
         if (singleTapTimer.current) clearTimeout(singleTapTimer.current);
         singleTapTimer.current = setTimeout(() => {
+          // 空稿单击屏幕 → 弹输入面板（否则点了没反应，用户以为坏了）。
+          if (!persistDataRef.current.scriptText.trim()) {
+            setInputOpen(true);
+            singleTapTimer.current = null;
+            return;
+          }
           if (modeRef.current === "continuous" && !playingRef.current) {
             setPlaying(true);
           } else if (modeRef.current === "continuous") {
@@ -364,14 +387,22 @@ export default function Teleprompter() {
 
       {/* Floating exit — only in immersive reading. Unobtrusive corner pill. */}
       {immersive && (
-        <button
-          type="button"
-          onClick={exitFullscreen}
-          aria-label="退出全屏"
-          className="fixed right-3 top-[calc(0.5rem+env(safe-area-inset-top))] z-50 rounded-full border border-white/25 bg-black/35 px-3 py-1.5 text-xs text-white/60 backdrop-blur active:scale-95"
-        >
-          ✕ 退出全屏
-        </button>
+        <>
+          <button
+            type="button"
+            onClick={exitFullscreen}
+            aria-label="退出全屏"
+            className="fixed right-3 top-[calc(0.5rem+env(safe-area-inset-top))] z-50 rounded-full border border-white/25 bg-black/35 px-3 py-1.5 text-xs text-white/60 backdrop-blur active:scale-95"
+          >
+            ✕ 退出全屏
+          </button>
+          {/* 浏览器栏藏不掉（iOS Safari 等）时，指路 PWA 真全屏。 */}
+          {!fsNative && typeof navigator !== "undefined" && !(navigator as unknown as { standalone?: boolean }).standalone && (
+            <p className="fixed right-3 top-[calc(3.2rem+env(safe-area-inset-top))] z-50 max-w-[78%] rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-right text-[11px] leading-relaxed text-white/55 backdrop-blur">
+              浏览器栏藏不掉？iOS/安卓：菜单或分享 →「添加到主屏幕」，从桌面图标打开即真·全屏（无地址栏）。
+            </p>
+          )}
+        </>
       )}
 
       {/* Reading viewport — gestures live here; mirror flips this layer only.
@@ -410,7 +441,11 @@ export default function Teleprompter() {
         {panelOpen && (
           <ControlsPanel
             playing={playing}
-            onTogglePlay={() => setPlaying((p) => !p)}
+            onTogglePlay={() => {
+              // 空稿点播放 → 直接弹输入面板，引导先放稿。
+              if (!scriptText.trim()) { setInputOpen(true); return; }
+              setPlaying((p) => !p);
+            }}
             wpm={wpm} setWpm={setWpm}
             fontSizePx={fontSizePx} setFontSizePx={setFontSizePx}
             mirror={mirror} setMirror={setMirror}
@@ -424,7 +459,7 @@ export default function Teleprompter() {
         {/* Script editor overlay */}
         {inputOpen && (
           <div className="mt-2 rounded-xl border border-white/15 bg-black/80 p-3">
-            <ScriptInput value={scriptText} onChange={(t) => setScriptText(t)} />
+            <ScriptInput value={scriptText} onChange={(t) => setScriptText(t)} onCommit={commitScript} />
           </div>
         )}
 
