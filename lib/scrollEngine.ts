@@ -28,6 +28,8 @@ export interface Scroller {
   /** Jump up/down by one script line. dir: -1 = previous, +1 = next. Clamped to [0, max]. */
   step(dir: -1 | 1): number;
   getOffsetPx(): number;
+  /** Max scrollable offset in px (voice-follow maps char position → px). */
+  getMaxOffsetPx(): number;
   /** 0..1 progress through the script. */
   getProgress(): number;
   setOffsetPx(px: number): void;
@@ -146,6 +148,7 @@ export function createScroller(el: HTMLElement, initial: ScrollerParams, opts?: 
       return Math.round(offset);
     },
     getOffsetPx: () => Math.round(offset),
+    getMaxOffsetPx: () => { recompute(); return Math.round(maxOffset); },
     getProgress: () => (maxOffset > 0 ? Math.min(1, offset / maxOffset) : 0),
     setOffsetPx(px) {
       offset = clampOffset(px);

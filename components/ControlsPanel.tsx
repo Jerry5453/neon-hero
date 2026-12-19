@@ -2,6 +2,7 @@
 
 export type Bg = "black" | "white" | "neon";
 export type Mode = "continuous" | "paging";
+export type DriveMode = "speed" | "voice";
 
 interface ControlsPanelProps {
   playing: boolean;
@@ -20,6 +21,9 @@ interface ControlsPanelProps {
   onReset: () => void;
   focusBand: boolean;
   setFocusBand: (b: boolean) => void;
+  driveMode: DriveMode;
+  setDriveMode: (d: DriveMode) => void;
+  voiceStatus: { state: string; matchedChars: number; heard: string; message?: string };
 }
 
 const BG_OPTIONS: Array<{ v: Bg; label: string }> = [
@@ -32,6 +36,7 @@ export default function ControlsPanel(props: ControlsPanelProps) {
   const {
     playing, onTogglePlay, wpm, setWpm, fontSizePx, setFontSizePx,
     mirror, setMirror, bg, setBg, mode, setMode, onStep, onReset, focusBand, setFocusBand,
+    driveMode, setDriveMode, voiceStatus,
   } = props;
 
   // Auto-play scroll only exists in continuous mode; paging scrolls by hand.
@@ -53,6 +58,24 @@ export default function ControlsPanel(props: ControlsPanelProps) {
         </button>
         <button type="button" onClick={() => onStep(1)} aria-label="前进一行" className="btn-ctl inline-flex min-h-11 min-w-11 items-center justify-center">⏭</button>
         <button type="button" onClick={onReset} aria-label="回到开头" className="btn-ctl inline-flex min-h-11 min-w-11 items-center justify-center">↺</button>
+      </div>
+
+      {/* Drive mode: fixed speed vs voice follow (experimental) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-white/70">驱动</span>
+        {([["speed", "定速滚动"], ["voice", "🎙 语音跟随"]] as Array<[DriveMode, string]>).map(([v, label]) => (
+          <button key={v} type="button" onClick={() => setDriveMode(v)} aria-pressed={driveMode === v}
+            className={`rounded-md border px-2.5 py-1 text-xs ${driveMode === v ? "border-neon-cyan bg-neon-cyan/20" : "border-white/20 hover:border-white/40"}`}>
+            {label}
+          </button>
+        ))}
+        {driveMode === "voice" && (
+          <span className="text-xs text-white/60" role="status">
+            {voiceStatus.state === "listening"
+              ? `聆听中 · 已定位 ${voiceStatus.matchedChars} 字${voiceStatus.heard ? ` ·「${voiceStatus.heard.slice(-12)}」` : ""}`
+              : voiceStatus.message ?? "启动中…"}
+          </span>
+        )}
       </div>
 
       {/* Speed (WPM) */}

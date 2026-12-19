@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import ScriptInput from "./ScriptInput";
-import ControlsPanel, { type Bg, type Mode } from "./ControlsPanel";
+import ControlsPanel, { type Bg, type Mode, type DriveMode } from "./ControlsPanel";
 import { createScroller, type Scroller } from "@/lib/scrollEngine";
 import { saveState, loadState } from "@/lib/persist";
+import { normalize, locateInScript, startVoiceFollow, type VoiceFollower, type VoiceStatus } from "@/lib/voiceFollow";
 
 export default function Teleprompter() {
   const [scriptText, setScriptText] = useState("");
@@ -15,6 +16,8 @@ export default function Teleprompter() {
   const [mode, setMode] = useState<Mode>("continuous");
   const [playing, setPlaying] = useState(false);
   const [focusBand, setFocusBand] = useState(true);
+  const [driveMode, setDriveMode] = useState<DriveMode>("speed");
+  const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: "off", matchedChars: 0, heard: "" });
   const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
 
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
@@ -134,9 +137,71 @@ export default function Teleprompter() {
   useEffect(() => {
     const s = scrollerRef.current;
     if (!s) return;
-    if (playing && mode === "continuous") s.play();
+    if (playing && mode === "continuous" && driveMode === "speed") s.play();
     else s.pause();
-  }, [playing, mode]);
+  }, [playing, mode, driveMode]);
+
+  // ---- 语音跟随（实验版）：识别定位 → 平滑滚动到焦点带；失败自动降级定速 ----
+  const voiceTargetRef = useRef<number | null>(null); // target offset px
+  useEffect(() => {
+    if (driveMode !== "voice") return;
+    if (mode !== "continuous") setMode("continuous");
+    const scriptNorm = normalize(persistDataRef.current.scriptText);
+    if (!scriptNorm) {
+      setVoiceStatus({ state: "error", matchedChars: 0, heard: "", message: "先放稿件，再开语音跟随" });
+      setDriveMode("speed");
+      return;
+    }
+    let expectedPos = Math.round((scrollerRef.current?.getProgress() ?? 0) * scriptNorm.length);
+    let lastLocate = 0;
+    setVoiceStatus({ state: "listening", matchedChars: expectedPos, heard: "" });
+
+    const follower: VoiceFollower | null = startVoiceFollow({
+      onHeard: (tailNorm, rawTail) => {
+        const now = performance.now();
+        if (now - lastLocate < 250) return; // throttle matching
+        lastLocate = now;
+        const curNorm = normalize(persistDataRef.current.scriptText);
+        const end = locateInScript(curNorm, tailNorm, expectedPos);
+        if (end > 0) {
+          expectedPos = end;
+          const s = scrollerRef.current;
+          if (s && curNorm.length > 0) {
+            // 字数进度 → px。文本上下有大 padding，线性映射足够贴合阅读线。
+            voiceTargetRef.current = (end / curNorm.length) * s.getMaxOffsetPx();
+          }
+          setVoiceStatus({ state: "listening", matchedChars: end, heard: rawTail });
+        } else {
+          setVoiceStatus((v) => ({ ...v, state: "listening", heard: rawTail }));
+        }
+      },
+      onError: (_kind, message) => {
+        setVoiceStatus({ state: "error", matchedChars: 0, heard: "", message });
+        setDriveMode("speed"); // 降级，绝不卡死
+      },
+    });
+
+    // Smooth chase: lerp current offset toward voice target each frame.
+    let raf = 0;
+    const chase = () => {
+      const s = scrollerRef.current;
+      const target = voiceTargetRef.current;
+      if (s && target !== null) {
+        const cur = s.getOffsetPx();
+        const diff = target - cur;
+        if (Math.abs(diff) > 0.5) s.setOffsetPx(cur + diff * 0.08);
+      }
+      raf = requestAnimationFrame(chase);
+    };
+    raf = requestAnimationFrame(chase);
+
+    return () => {
+      follower?.stop();
+      cancelAnimationFrame(raf);
+      voiceTargetRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [driveMode]);
 
   // ---- Auto-pause when the tab goes to background (drafted via web-Qwen) ----
   const wasPlayingBeforeHiddenRef = useRef(false);
@@ -491,6 +556,8 @@ export default function Teleprompter() {
             onStep={handleStep}
             onReset={handleReset}
             focusBand={focusBand} setFocusBand={setFocusBand}
+            driveMode={driveMode} setDriveMode={setDriveMode}
+            voiceStatus={voiceStatus}
           />
         )}
 
