@@ -36,6 +36,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="zh-CN">
       <head>
+        {/* 部署后旧 SW 缓存可能让新 HTML 配上已删除的旧 chunk，脚本加载失败时
+            React 还没接管、错误边界抓不到——这里在最前面兜底：清 SW+缓存重载一次。 */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html: `(function(){function rec(){try{var last=+sessionStorage.getItem("neon-recover-at")||0;if(Date.now()-last<60000)return;sessionStorage.setItem("neon-recover-at",String(Date.now()));}catch(e){return;}var done=function(){var u=new URL(location.href);u.searchParams.set("v",String(Date.now()));location.replace(u.toString());};var jobs=[];try{if("serviceWorker"in navigator)jobs.push(navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister().catch(function(){return false;});}));}));if("caches"in window)jobs.push(caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return caches.delete(k).catch(function(){return false;});}));}));}catch(e){}Promise.all(jobs).then(done,done);setTimeout(done,3000);}window.addEventListener("error",function(e){var t=e.target;if(t&&(t.tagName==="SCRIPT"||t.tagName==="LINK")&&String(t.src||t.href||"").indexOf("_next/static")>-1)rec();},true);window.addEventListener("unhandledrejection",function(e){var m=String((e.reason&&e.reason.message)||e.reason||"");if(/ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i.test(m))rec();});})();`,
+          }}
+        />
         {/* Font fallback for build environments without network access */}
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />

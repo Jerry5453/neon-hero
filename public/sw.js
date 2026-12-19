@@ -1,7 +1,7 @@
 // NEON HORIZON 提词器 service worker：离线可打开。
 // 策略：导航请求 network-first（部署新版立刻生效，离线回退缓存首页）；
 // 静态资源 stale-while-revalidate。路径相对 scope，适配 Pages 子路径。
-const CACHE = "neon-teleprompter-v3";
+const CACHE = "neon-teleprompter-v4";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
