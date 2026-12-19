@@ -1,7 +1,7 @@
 // NEON HORIZON 提词器 service worker：离线可打开。
-// 策略：同源 GET 运行时缓存（stale-while-revalidate），导航请求离线回退缓存首页。
-// 路径全部相对 scope，天然适配 GitHub Pages 的 /neon-hero/ 子路径。
-const CACHE = "neon-teleprompter-v2";
+// 策略：导航请求 network-first（部署新版立刻生效，离线回退缓存首页）；
+// 静态资源 stale-while-revalidate。路径相对 scope，适配 Pages 子路径。
+const CACHE = "neon-teleprompter-v3";
 
 self.addEventListener("install", (e) => {
   e.waitUntil(
@@ -32,7 +32,7 @@ self.addEventListener("fetch", (e) => {
           return res;
         })
         .catch(() => null);
-      if (cached) {
+      if (cached && req.mode !== "navigate") {
         e.waitUntil(network.catch(() => {}));
         return cached;
       }

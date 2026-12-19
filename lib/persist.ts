@@ -48,10 +48,10 @@ export function loadState(): Partial<SavedState> | null {
     if (offsetPx !== undefined && offsetPx >= 0) out.offsetPx = offsetPx;
 
     const wpm = num("wpm");
-    if (wpm !== undefined && wpm > 0) out.wpm = wpm;
+    if (wpm !== undefined && wpm > 0) out.wpm = Math.min(320, Math.max(20, wpm));
 
     const fontSizePx = num("fontSizePx");
-    if (fontSizePx !== undefined && fontSizePx > 0) out.fontSizePx = fontSizePx;
+    if (fontSizePx !== undefined && fontSizePx > 0) out.fontSizePx = Math.min(72, Math.max(18, fontSizePx));
 
     const mirror = bool("mirror");
     if (mirror !== undefined) out.mirror = mirror;

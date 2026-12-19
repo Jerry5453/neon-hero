@@ -128,6 +128,8 @@ export default function Teleprompter() {
     saveCurrentId(id);
     setScriptText("");
     setInputOpen(true);
+    if (modeRef.current === "continuous") { scrollerRef.current?.setOffsetPx(0); lastOffsetRef.current = 0; }
+    else pagViewRef.current?.scrollTo({ top: 0 });
   }, []);
 
   const renameScript = useCallback((s: LibraryScript) => {
@@ -368,8 +370,11 @@ export default function Teleprompter() {
     const nav = navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } };
     const acquire = () => {
       nav.wakeLock?.request("screen").then((l) => {
-        if (cancelled) void l.release().catch(() => {});
-        else lock = l;
+        if (cancelled) { void l.release().catch(() => {}); return; }
+        lock = l;
+        // 系统回收（切后台）后清掉引用，回前台 onVis 才能重新申请。
+        (l as unknown as { addEventListener?: (t: string, f: () => void) => void })
+          .addEventListener?.("release", () => { if (lock === l) lock = null; });
       }).catch(() => { /* 不支持/被拒：静默 */ });
     };
     acquire();
@@ -421,7 +426,8 @@ export default function Teleprompter() {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;
-      if (e.code === "Space" || e.key === "Enter") { e.preventDefault(); if (persistDataRef.current.scriptText.trim()) setPlaying((v) => !v); }
+      if (e.ctrlKey || e.metaKey || e.altKey) return; // 不劫持浏览器快捷键
+      if (e.code === "Space" || e.key === "Enter") { e.preventDefault(); if (modeRef.current === "continuous" && persistDataRef.current.scriptText.trim()) setPlaying((v) => !v); }
       else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); handleStep(1); }
       else if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); handleStep(-1); }
       else if (e.key === "ArrowRight") { e.preventDefault(); setWpm((v) => Math.min(320, v + 10)); }
@@ -687,7 +693,7 @@ export default function Teleprompter() {
             fontSizePx={fontSizePx} setFontSizePx={setFontSizePx}
             mirror={mirror} setMirror={setMirror}
             bg={bg} setBg={setBg}
-            mode={mode} setMode={setMode}
+            mode={mode} setMode={(m) => { setMode(m); if (m === "paging") setDriveMode("speed"); }}
             onStep={handleStep}
             onReset={handleReset}
             focusBand={focusBand} setFocusBand={setFocusBand}

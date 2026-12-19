@@ -121,7 +121,7 @@ export default function Recorder({ onRecordingStart, onRecordingChange }: {
   }
 
   function stopRecording() {
-    recorderRef.current?.stop();
+    try { if (recorderRef.current && recorderRef.current.state !== "inactive") recorderRef.current.stop(); } catch { /* 已停止 */ }
     recorderRef.current = null;
     setRecording(false);
     onRecordingChange(false);

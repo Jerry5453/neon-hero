@@ -73,7 +73,7 @@ export default function ControlsPanel(props: ControlsPanelProps) {
             {label}
           </button>
         ))}
-        {driveMode === "voice" && (
+        {(driveMode === "voice" || voiceStatus.message) && (
           <span className="text-xs text-white/60" role="status">
             {voiceStatus.state === "listening"
               ? `聆听中 · 已定位 ${voiceStatus.matchedChars} 字${voiceStatus.heard ? ` ·「${voiceStatus.heard.slice(-12)}」` : ""}`
