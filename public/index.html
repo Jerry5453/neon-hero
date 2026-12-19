@@ -33,7 +33,7 @@ if(/ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i.t
 </script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
-html,body{height:100%}
+html,body{height:100%;background:#0a0a0a;overscroll-behavior:none}
 body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #00f0ff;outline-offset:2px}
@@ -445,6 +445,10 @@ function pressBtns(attr,val){
 }
 function renderSettings(){
   els.root.className="bg-"+S.bg;
+  const pageBg=S.bg==="white"?"#ffffff":"#0a0a0a";
+  document.documentElement.style.background=pageBg;
+  document.body.style.background=pageBg;
+  const tc=document.querySelector('meta[name="theme-color"]');if(tc)tc.content=pageBg;
   els.viewport.classList.toggle("mirror",S.mirror);
   els.viewport.classList.toggle("focus",S.focusBand);
   els.viewport.classList.toggle("paging",S.mode==="paging");
