@@ -28,17 +28,23 @@ function locateRange(scriptNorm: string, tail: string, expectedPos: number, lo: 
 let bestScore = -Infinity;
 let bestEnd = -1;
 let bestRatio = 0;
+const tl = tail.length;
+// 零分配比对：charCodeAt 直比，不 slice；剩余字符已不可能达标时提前退出。
 for (let end = Math.max(4, lo); end <= Math.min(scriptNorm.length, hi); end++) {
-const start = Math.max(0, end - tail.length);
-const seg = scriptNorm.slice(start, end);
-const t = tail.slice(tail.length - seg.length);
+const segLen = Math.min(tl, end);
+const start = end - segLen;
+const tOff = tl - segLen;
+const need = Math.max(4, Math.ceil(segLen * 0.6));
 let match = 0;
-for (let i = 0; i < seg.length; i++) if (seg[i] === t[i]) match++;
-const ratio = match / seg.length;
+for (let i = 0; i < segLen; i++) {
+if (scriptNorm.charCodeAt(start + i) === tail.charCodeAt(tOff + i)) match++;
+else if (match + (segLen - i - 1) < need) break;
+}
+const ratio = match / segLen;
 if (match < 4 || ratio < 0.6) continue;
 // 位置先验：离预期越远惩罚越大，但封顶——强匹配（跳行/重读）仍可胜出。
 const distPenalty = Math.min(6, Math.abs(end - expectedPos) * 0.02);
-const score = match - (seg.length - match) * 1.5 - distPenalty;
+const score = match - (segLen - match) * 1.5 - distPenalty;
 if (score > bestScore) {
 bestScore = score;
 bestEnd = end;

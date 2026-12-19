@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ScriptInput from "./ScriptInput";
 import ControlsPanel, { type Bg, type Mode, type DriveMode } from "./ControlsPanel";
 import { createScroller, type Scroller } from "@/lib/scrollEngine";
@@ -25,7 +25,9 @@ export default function Teleprompter() {
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: "off", matchedChars: 0, heard: "" });
   const [library, setLibrary] = useState<LibraryScript[]>([]);
   const [currentScriptId, setCurrentScriptId] = useState<string | null>(null);
-  const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
+  // 进度直写 DOM（ref），不走 React state：避免 4Hz 整树重渲染（含大段稿件文本）
+  const progressBarRef = useRef<HTMLDivElement | null>(null);
+  const progressPctRef = useRef<HTMLSpanElement | null>(null);
 
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
   // 不可用（iOS Safari）降级为隐藏顶栏+控制面板的沉浸式布局。
@@ -395,14 +397,21 @@ export default function Teleprompter() {
     navigator.serviceWorker.register(swUrl).catch(() => { /* 离线能力降级，不影响使用 */ });
   }, []);
 
-  // ---- Progress poll (4 Hz is plenty for a hairline bar + ETA) ----
+  // ---- Progress poll (4 Hz)：直写 DOM，零 React 重渲染 ----
   useEffect(() => {
+    let lastPct = -1;
     const id = setInterval(() => {
-      if (modeRef.current === "continuous") setProgress(scrollerRef.current?.getProgress() ?? 0);
+      let p = 0;
+      if (modeRef.current === "continuous") p = scrollerRef.current?.getProgress() ?? 0;
       else {
         const v = pagViewRef.current;
-        setProgress(v && v.scrollHeight > v.clientHeight ? v.scrollTop / (v.scrollHeight - v.clientHeight) : 0);
+        p = v && v.scrollHeight > v.clientHeight ? v.scrollTop / (v.scrollHeight - v.clientHeight) : 0;
       }
+      const pct = Math.round(Math.min(1, Math.max(0, p)) * 100);
+      if (pct === lastPct) return;
+      lastPct = pct;
+      if (progressBarRef.current) progressBarRef.current.style.width = `${pct}%`;
+      if (progressPctRef.current) progressPctRef.current.textContent = `${pct}%`;
     }, 250);
     return () => clearInterval(id);
   }, []);
@@ -603,18 +612,18 @@ export default function Teleprompter() {
   const isWhiteBg = bg === "white";
   const headerBtn = `whitespace-nowrap rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`;
 
-  const charCount = scriptText.replace(/\s/g, "").length;
+  const charCount = useMemo(() => scriptText.replace(/\s/g, "").length, [scriptText]);
   const etaMin = charCount > 0 ? charCount / Math.max(1, wpm) : 0;
   const etaLabel = etaMin >= 1 ? `${etaMin.toFixed(1)} 分钟` : `${Math.round(etaMin * 60)} 秒`;
 
   return (
     <div className={`tp-root tp-bg-${bg}`}>
-      <div className="tp-progress" style={{ width: `${Math.round(progress * 100)}%` }} aria-hidden />
+      <div ref={progressBarRef} className="tp-progress" style={{ width: "0%" }} aria-hidden />
       {/* Top bar — hidden while reading in fullscreen/immersive mode. */}
       {!immersive && (
         <header className="flex items-center justify-between px-4 pt-[env(safe-area-inset-top)] pb-2">
           <span className="font-orbitron text-xs font-bold tracking-widest"><span className="tp-brand">NEON HORIZON</span><span className={isWhiteBg ? "text-black/60" : "text-white/60"}> · 口播提词器</span>
-            {charCount > 0 && <span className={`ml-2 font-normal tracking-normal ${isWhiteBg ? "text-black/50" : "text-white/50"}`}>{charCount} 字 · 约 {etaLabel} · {Math.round(progress * 100)}%</span>}
+            {charCount > 0 && <span className={`ml-2 font-normal tracking-normal ${isWhiteBg ? "text-black/50" : "text-white/50"}`}>{charCount} 字 · 约 {etaLabel} · <span ref={progressPctRef}>0%</span></span>}
           </span>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => void toggleFullscreen()} aria-label="全屏显示" title="全屏显示文稿" className={headerBtn}>
