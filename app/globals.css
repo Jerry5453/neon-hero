@@ -168,8 +168,3 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   outline: 2px solid #00f0ff; outline-offset: 2px; }
 /* Panel never eats the reading area on small screens. */
 .tp-panel-scroll { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; }
-/* Recording indicator dot. */
-.tp-rec-dot { width: 10px; height: 10px; border-radius: 50%; background: #ff006e;
-  box-shadow: 0 0 8px rgba(255,0,110,.9); animation: tp-blink 1.2s ease-in-out infinite; }
-@keyframes tp-blink { 50% { opacity: .25; } }
-@media (prefers-reduced-motion: reduce) { .tp-rec-dot { animation: none; } }

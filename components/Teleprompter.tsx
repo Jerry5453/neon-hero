@@ -23,7 +23,6 @@ export default function Teleprompter() {
   const [focusBand, setFocusBand] = useState(true);
   const [driveMode, setDriveMode] = useState<DriveMode>("speed");
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: "off", matchedChars: 0, heard: "" });
-  const [recording, setRecording] = useState(false);
   const [library, setLibrary] = useState<LibraryScript[]>([]);
   const [currentScriptId, setCurrentScriptId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
@@ -361,9 +360,9 @@ export default function Teleprompter() {
     };
   }, []);
 
-  // ---- 防息屏 Wake Lock：播放/录制/语音跟随时持有，停了释放；不支持静默降级 ----
+  // ---- 防息屏 Wake Lock：播放/语音跟随时持有，停了释放；不支持静默降级 ----
   useEffect(() => {
-    const want = playing || recording || driveMode === "voice";
+    const want = playing || driveMode === "voice";
     if (!want) return;
     let lock: { release(): Promise<void> } | null = null;
     let cancelled = false;
@@ -387,7 +386,7 @@ export default function Teleprompter() {
       if (lock) void lock.release().catch(() => {});
       lock = null;
     };
-  }, [playing, recording, driveMode]);
+  }, [playing, driveMode]);
 
   // ---- PWA service worker：离线可打开。路径相对当前目录，适配 Pages 子路径 ----
   useEffect(() => {
@@ -699,8 +698,6 @@ export default function Teleprompter() {
             focusBand={focusBand} setFocusBand={setFocusBand}
             driveMode={driveMode} setDriveMode={setDriveMode}
             voiceStatus={voiceStatus}
-            onRecordingStart={() => { if (scriptText.trim()) setPlaying(true); }}
-            onRecordingChange={setRecording}
           />
         )}
 
