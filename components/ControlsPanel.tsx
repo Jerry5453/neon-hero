@@ -1,5 +1,7 @@
 "use client";
 
+import Recorder from "./Recorder";
+
 export type Bg = "black" | "white" | "neon";
 export type Mode = "continuous" | "paging";
 export type DriveMode = "speed" | "voice";
@@ -24,6 +26,8 @@ interface ControlsPanelProps {
   driveMode: DriveMode;
   setDriveMode: (d: DriveMode) => void;
   voiceStatus: { state: string; matchedChars: number; heard: string; message?: string };
+  onRecordingStart: () => void;
+  onRecordingChange: (recording: boolean) => void;
 }
 
 const BG_OPTIONS: Array<{ v: Bg; label: string }> = [
@@ -36,7 +40,7 @@ export default function ControlsPanel(props: ControlsPanelProps) {
   const {
     playing, onTogglePlay, wpm, setWpm, fontSizePx, setFontSizePx,
     mirror, setMirror, bg, setBg, mode, setMode, onStep, onReset, focusBand, setFocusBand,
-    driveMode, setDriveMode, voiceStatus,
+    driveMode, setDriveMode, voiceStatus, onRecordingStart, onRecordingChange,
   } = props;
 
   // Auto-play scroll only exists in continuous mode; paging scrolls by hand.
@@ -77,6 +81,8 @@ export default function ControlsPanel(props: ControlsPanelProps) {
           </span>
         )}
       </div>
+
+      <Recorder onRecordingStart={onRecordingStart} onRecordingChange={onRecordingChange} />
 
       {/* Speed (WPM) */}
       <label className="block text-xs text-white/70">

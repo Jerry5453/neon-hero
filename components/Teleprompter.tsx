@@ -18,6 +18,7 @@ export default function Teleprompter() {
   const [focusBand, setFocusBand] = useState(true);
   const [driveMode, setDriveMode] = useState<DriveMode>("speed");
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: "off", matchedChars: 0, heard: "" });
+  const [recording, setRecording] = useState(false);
   const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
 
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
@@ -258,6 +259,38 @@ export default function Teleprompter() {
       window.removeEventListener("beforeunload", onHide);
       document.removeEventListener("visibilitychange", onVis);
     };
+  }, []);
+
+  // ---- 防息屏 Wake Lock：播放/录制/语音跟随时持有，停了释放；不支持静默降级 ----
+  useEffect(() => {
+    const want = playing || recording || driveMode === "voice";
+    if (!want) return;
+    let lock: { release(): Promise<void> } | null = null;
+    let cancelled = false;
+    const nav = navigator as Navigator & { wakeLock?: { request(t: "screen"): Promise<{ release(): Promise<void> }> } };
+    const acquire = () => {
+      nav.wakeLock?.request("screen").then((l) => {
+        if (cancelled) void l.release().catch(() => {});
+        else lock = l;
+      }).catch(() => { /* 不支持/被拒：静默 */ });
+    };
+    acquire();
+    // 切后台锁会被系统回收，回前台且仍在播放时重新申请。
+    const onVis = () => { if (document.visibilityState === "visible" && !lock) acquire(); };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      cancelled = true;
+      document.removeEventListener("visibilitychange", onVis);
+      if (lock) void lock.release().catch(() => {});
+      lock = null;
+    };
+  }, [playing, recording, driveMode]);
+
+  // ---- PWA service worker：离线可打开。路径相对当前目录，适配 Pages 子路径 ----
+  useEffect(() => {
+    if (!("serviceWorker" in navigator)) return;
+    const swUrl = new URL("sw.js", window.location.href);
+    navigator.serviceWorker.register(swUrl).catch(() => { /* 离线能力降级，不影响使用 */ });
   }, []);
 
   // ---- Progress poll (4 Hz is plenty for a hairline bar + ETA) ----
@@ -558,6 +591,8 @@ export default function Teleprompter() {
             focusBand={focusBand} setFocusBand={setFocusBand}
             driveMode={driveMode} setDriveMode={setDriveMode}
             voiceStatus={voiceStatus}
+            onRecordingStart={() => { if (scriptText.trim()) setPlaying(true); }}
+            onRecordingChange={setRecording}
           />
         )}
 
