@@ -672,7 +672,7 @@ export default function Teleprompter() {
 
         {/* Paging mode: the viewport itself scrolls natively (pan-y + soft snap). */}
         {mode === "paging" && (
-          <div className="px-[7%] py-[45vh] text-center whitespace-pre-wrap leading-normal" style={{ fontSize: `${fontSizePx}px` }}>
+          <div className="px-[4%] sm:px-[7%] py-[45vh] text-center whitespace-pre-wrap leading-normal" style={{ fontSize: `${fontSizePx}px` }}>
             {scriptText || "\n"}
           </div>
         )}

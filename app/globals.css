@@ -82,6 +82,15 @@ body {
   padding: 45vh 7% 52vh;
 }
 
+/* Portrait phones: fill the width — no wide side gutters, text edge to edge */
+@media (max-width: 640px) {
+  .tp-text {
+    max-width: 100vw;
+    padding-left: 4%;
+    padding-right: 4%;
+  }
+}
+
 /* Paging mode: normal scroll with soft snap (native touch scrolling) */
 .tp-viewport--paging {
   overflow-y: auto;
