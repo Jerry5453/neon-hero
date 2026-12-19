@@ -6,6 +6,7 @@ import ControlsPanel, { type Bg, type Mode, type DriveMode } from "./ControlsPan
 import { createScroller, type Scroller } from "@/lib/scrollEngine";
 import { saveState, loadState } from "@/lib/persist";
 import { normalize, locateInScript, startVoiceFollow, type VoiceFollower, type VoiceStatus } from "@/lib/voiceFollow";
+import { VoiceTracker, SmoothChase } from "@/lib/voiceSmooth";
 import {
   loadLibrary, saveLibrary, loadCurrentId, saveCurrentId, newScriptId, titleFromText,
   type LibraryScript,
@@ -206,39 +207,63 @@ export default function Teleprompter() {
     else s.pause();
   }, [playing, mode, driveMode]);
 
-  // ---- 语音跟随（实验版）：识别定位 → 平滑滚动到焦点带；失败自动降级定速 ----
-  const voiceTargetRef = useRef<number | null>(null); // target offset px
+  // ---- 语音跟随：识别定位 → 语速预测推进 → 临界阻尼弹簧平滑滚动 ----
+  // 识别结果离散且延迟到达；预测层在两次识别之间按最近语速继续推进、
+  // 停顿时衰减停下，弹簧层把目标跳变摊成平滑加减速，掩盖卡顿感。
   useEffect(() => {
     if (driveMode !== "voice") return;
     if (mode !== "continuous") setMode("continuous");
-    const scriptNorm = normalize(persistDataRef.current.scriptText);
+    let scriptRaw = persistDataRef.current.scriptText;
+    let scriptNorm = normalize(scriptRaw);
     if (!scriptNorm) {
       setVoiceStatus({ state: "error", matchedChars: 0, heard: "", message: "先放稿件，再开语音跟随" });
       setDriveMode("speed");
       return;
     }
-    let expectedPos = Math.round((scrollerRef.current?.getProgress() ?? 0) * scriptNorm.length);
-    let lastLocate = 0;
+    const s0 = scrollerRef.current;
+    let expectedPos = Math.round((s0?.getProgress() ?? 0) * scriptNorm.length);
+    const tracker = new VoiceTracker();
+    tracker.feed(expectedPos, performance.now());
+    const chase = new SmoothChase(s0?.getOffsetPx() ?? 0, 6);
+    let maxOffsetPx = s0?.getMaxOffsetPx() ?? 0;
+    let lastMaxRefresh = performance.now();
+    let lastStatusAt = 0;
     setVoiceStatus({ state: "listening", matchedChars: expectedPos, heard: "" });
+
+    // 匹配节流 90ms 且带尾随：节流期内到达的最新 interim 不丢弃，
+    // 到点用最新尾巴匹配（旧版直接丢弃，白白多等 250ms）。
+    let pendingTail: { norm: string; raw: string } | null = null;
+    let locateTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastLocateAt = 0;
+    const doLocate = () => {
+      locateTimer = null;
+      if (!pendingTail) return;
+      const { norm: tailNorm, raw: rawTail } = pendingTail;
+      pendingTail = null;
+      lastLocateAt = performance.now();
+      // 稿件变了才重新归一化（旧版每次识别都全稿 normalize）。
+      const curRaw = persistDataRef.current.scriptText;
+      if (curRaw !== scriptRaw) { scriptRaw = curRaw; scriptNorm = normalize(curRaw); }
+      if (!scriptNorm) return;
+      const end = locateInScript(scriptNorm, tailNorm, expectedPos);
+      const now = performance.now();
+      if (end > 0) {
+        expectedPos = end;
+        tracker.feed(end, now);
+      }
+      // 状态反馈限频 2Hz，避免每次识别都整页重渲染、面板闪烁。
+      if (now - lastStatusAt >= 500) {
+        lastStatusAt = now;
+        setVoiceStatus({ state: "listening", matchedChars: tracker.matchedChars, heard: rawTail });
+      }
+    };
 
     const follower: VoiceFollower | null = startVoiceFollow({
       onHeard: (tailNorm, rawTail) => {
-        const now = performance.now();
-        if (now - lastLocate < 250) return; // throttle matching
-        lastLocate = now;
-        const curNorm = normalize(persistDataRef.current.scriptText);
-        const end = locateInScript(curNorm, tailNorm, expectedPos);
-        if (end > 0) {
-          expectedPos = end;
-          const s = scrollerRef.current;
-          if (s && curNorm.length > 0) {
-            // 字数进度 → px。文本上下有大 padding，线性映射足够贴合阅读线。
-            voiceTargetRef.current = (end / curNorm.length) * s.getMaxOffsetPx();
-          }
-          setVoiceStatus({ state: "listening", matchedChars: end, heard: rawTail });
-        } else {
-          setVoiceStatus((v) => ({ ...v, state: "listening", heard: rawTail }));
-        }
+        pendingTail = { norm: tailNorm, raw: rawTail };
+        const wait = 90 - (performance.now() - lastLocateAt);
+        if (wait <= 0) doLocate();
+        else if (!locateTimer) locateTimer = setTimeout(doLocate, wait);
       },
       onError: (_kind, message) => {
         setVoiceStatus({ state: "error", matchedChars: 0, heard: "", message });
@@ -246,24 +271,33 @@ export default function Teleprompter() {
       },
     });
 
-    // Smooth chase: lerp current offset toward voice target each frame.
     let raf = 0;
-    const chase = () => {
+    let lastT = performance.now();
+    const tick = () => {
       const s = scrollerRef.current;
-      const target = voiceTargetRef.current;
-      if (s && target !== null) {
-        const cur = s.getOffsetPx();
-        const diff = target - cur;
-        if (Math.abs(diff) > 0.5) s.setOffsetPx(cur + diff * 0.08);
+      const now = performance.now();
+      const dt = (now - lastT) / 1000;
+      lastT = now;
+      if (s && scriptNorm.length > 0) {
+        // maxOffset 每 2 秒刷新一次即可（旧版每次定位都强制布局读取）。
+        if (now - lastMaxRefresh > 2000) {
+          maxOffsetPx = s.getMaxOffsetPx();
+          lastMaxRefresh = now;
+        }
+        const pxPerChar = maxOffsetPx / scriptNorm.length;
+        const targetPx = tracker.predict(now) * pxPerChar;
+        const targetVel = tracker.predictVelocity(now) * pxPerChar;
+        const x = chase.step(dt, targetPx, targetVel);
+        if (Math.abs(x - s.getOffsetPx()) > 0.05) s.setOffsetPx(x);
       }
-      raf = requestAnimationFrame(chase);
+      raf = requestAnimationFrame(tick);
     };
-    raf = requestAnimationFrame(chase);
+    raf = requestAnimationFrame(tick);
 
     return () => {
       follower?.stop();
+      if (locateTimer) clearTimeout(locateTimer);
       cancelAnimationFrame(raf);
-      voiceTargetRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [driveMode]);

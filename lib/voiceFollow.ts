@@ -24,14 +24,11 @@ return s.replace(STRIP, "").toLowerCase();
 * 在归一化稿件中定位识别尾巴的结束位置。
 * @returns 结束位置（归一化下标，exclusive）；匹配太弱返回 -1。
 */
-export function locateInScript(scriptNorm: string, heardTail: string, expectedPos: number): number {
-const tail = heardTail.slice(-24);
-if (tail.length < 4 || scriptNorm.length === 0) return -1;
-
+function locateRange(scriptNorm: string, tail: string, expectedPos: number, lo: number, hi: number): { end: number; ratio: number } {
 let bestScore = -Infinity;
 let bestEnd = -1;
-// 候选结束位置：全稿滑动。稿件通常几千字，24 字窗口比对足够便宜。
-for (let end = 4; end <= scriptNorm.length; end++) {
+let bestRatio = 0;
+for (let end = Math.max(4, lo); end <= Math.min(scriptNorm.length, hi); end++) {
 const start = Math.max(0, end - tail.length);
 const seg = scriptNorm.slice(start, end);
 const t = tail.slice(tail.length - seg.length);
@@ -45,9 +42,21 @@ const score = match - (seg.length - match) * 1.5 - distPenalty;
 if (score > bestScore) {
 bestScore = score;
 bestEnd = end;
+bestRatio = ratio;
 }
 }
-return bestEnd;
+return { end: bestEnd, ratio: bestRatio };
+}
+
+export function locateInScript(scriptNorm: string, heardTail: string, expectedPos: number): number {
+const tail = heardTail.slice(-24);
+if (tail.length < 4 || scriptNorm.length === 0) return -1;
+// 先在预期位置附近窗口找（正常跟读绝大多数命中这里，计算量降一个量级，
+// 不卡主线程）；窗口内匹配弱（跳行/重读/失配）才全稿搜索重新定位。
+const win = locateRange(scriptNorm, tail, expectedPos, expectedPos - 40, expectedPos + 200);
+if (win.end > 0 && win.ratio >= 0.72) return win.end;
+const full = locateRange(scriptNorm, tail, expectedPos, 4, scriptNorm.length);
+return full.end > 0 ? full.end : win.end;
 }
 
 interface SpeechRecognitionLike {
