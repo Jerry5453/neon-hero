@@ -58,7 +58,7 @@ export default function ControlsPanel(props: ControlsPanelProps) {
       {/* Speed (WPM) */}
       <label className="block text-xs text-white/70">
         <span className="mb-1 flex justify-between"><span>速度（字/分）</span><span className="tabular-nums">{wpm}</span></span>
-        <input type="range" min={60} max={320} step={5} value={wpm}
+        <input type="range" min={20} max={320} step={2} value={wpm}
           onChange={(e) => setWpm(Number(e.target.value))}
           className="w-full accent-neon-cyan" />
       </label>
