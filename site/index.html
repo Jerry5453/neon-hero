@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>NEON HORIZON · 口播提词器</title>
+<meta name="description" content="粘贴或上传口播稿（.txt/.docx），大字号自动滚动提词；速度、字号、镜像、背景可调，支持语音跟随与全屏沉浸阅读。">
+<meta name="theme-color" content="#0a0a0a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="口播提词器">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
+<script>
+/* 崩溃自愈：部署后旧 SW 缓存新旧文件混杂时，清 SW+缓存重载一次（60 秒只试一次）。
+   稿件在 localStorage，不受影响。 */
+(function(){function rec(){try{var last=+sessionStorage.getItem("neon-recover-at")||0;
+if(Date.now()-last<60000)return;sessionStorage.setItem("neon-recover-at",String(Date.now()));}catch(e){return;}
+var done=function(){var u=new URL(location.href);u.searchParams.set("v",String(Date.now()));location.replace(u.toString());};
+var jobs=[];try{
+if("serviceWorker"in navigator)jobs.push(navigator.serviceWorker.getRegistrations().then(function(rs){
+return Promise.all(rs.map(function(r){return r.unregister().catch(function(){return false;});}));}));
+if("caches"in window)jobs.push(caches.keys().then(function(ks){
+return Promise.all(ks.map(function(k){return caches.delete(k).catch(function(){return false;});}));}));
+}catch(e){}Promise.all(jobs).then(done,done);setTimeout(done,3000);}
+window.addEventListener("error",function(e){var t=e.target;
+if(t&&(t.tagName==="SCRIPT"||t.tagName==="LINK"))rec();},true);
+window.addEventListener("unhandledrejection",function(e){
+var m=String((e.reason&&e.reason.message)||e.reason||"");
+if(/ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i.test(m))rec();});})();
+</script>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #00f0ff;outline-offset:2px}
+#root{position:fixed;inset:0;height:100dvh;display:flex;flex-direction:column;overscroll-behavior:none}
+.bg-black{background:#0a0a0a;color:#fff}
+.bg-white{background:#fff;color:#111}
+.bg-neon{background:radial-gradient(85% 60% at 50% -8%,rgba(255,0,110,.22),transparent 70%),radial-gradient(70% 50% at 90% 110%,rgba(0,240,255,.16),transparent 70%),#0a0a0a;color:#fff}
+#progress{position:fixed;top:0;left:0;height:3px;width:0;z-index:60;background:linear-gradient(90deg,#00f0ff,#ff006e);box-shadow:0 0 10px rgba(0,240,255,.7);transition:width .25s linear}
+header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:calc(env(safe-area-inset-top) + 8px) 16px 8px}
+.brand{font-size:12px;font-weight:700;letter-spacing:.1em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.brand .grad{background:linear-gradient(90deg,#00f0ff,#ff006e);-webkit-background-clip:text;background-clip:text;color:transparent}
+.dim{opacity:.6;font-weight:400;letter-spacing:0}
+.hbtns{display:flex;gap:8px;flex:none}
+.hbtn{white-space:nowrap;border:1px solid rgba(128,128,128,.4);border-radius:6px;padding:6px 12px;font-size:12px}
+.hbtn:hover{border-color:#00f0ff}
+#viewport{flex:1 1 auto;min-height:0;overflow:hidden;position:relative;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+#viewport.paging{overflow-y:auto;touch-action:pan-y;scroll-snap-type:y proximity}
+#viewport.mirror{transform:scaleX(-1)}
+#viewport.focus{-webkit-mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.35) 22%,#000 38%,#000 62%,rgba(0,0,0,.35) 78%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0,rgba(0,0,0,.35) 22%,#000 38%,#000 62%,rgba(0,0,0,.35) 78%,transparent 100%)}
+#guide{position:absolute;left:0;right:0;top:50%;height:2px;pointer-events:none;
+background:linear-gradient(90deg,transparent,rgba(0,240,255,0) 8%,rgba(0,240,255,.85) 50%,rgba(255,0,110,.85) 92%,transparent);
+box-shadow:0 0 12px rgba(0,240,255,.55),0 0 26px rgba(255,0,110,.35)}
+.bg-white #guide{box-shadow:none;opacity:.55}
+.tp-text{will-change:transform;line-height:1.5;text-align:center;white-space:pre-wrap;margin:0 auto;max-width:82vw;padding:45vh 7% 52vh;overflow-wrap:break-word}
+#pageText{line-height:1.5;text-align:center;white-space:pre-wrap;padding:45vh 7%;overflow-wrap:break-word}
+@media(max-width:640px){.tp-text{max-width:100vw;padding-left:4%;padding-right:4%}#pageText{padding-left:4%;padding-right:4%}}
+@media(prefers-reduced-motion:reduce){.tp-text{will-change:auto}#progress{transition:none}#dock{animation:none}}
+#exitFs{position:fixed;right:12px;top:calc(8px + env(safe-area-inset-top));z-index:50;border:1px solid rgba(255,255,255,.25);background:rgba(0,0,0,.35);color:rgba(255,255,255,.75);border-radius:999px;padding:6px 12px;font-size:12px;backdrop-filter:blur(8px)}
+#fsHint{position:fixed;right:12px;top:calc(51px + env(safe-area-inset-top));z-index:50;max-width:78%;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.45);color:rgba(255,255,255,.55);border-radius:8px;padding:6px 10px;font-size:11px;line-height:1.6;text-align:right;backdrop-filter:blur(8px)}
+footer{padding:0 16px calc(env(safe-area-inset-bottom) + 8px)}
+#dock{animation:rise .45s cubic-bezier(.2,.9,.25,1) both;max-height:46dvh;overflow-y:auto;overscroll-behavior:contain;
+border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.7);color:#fff;border-radius:16px;padding:12px;box-shadow:0 0 40px rgba(0,240,255,.12);backdrop-filter:blur(16px)}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+.row:first-child{margin-top:0}
+.lab{font-size:12px;color:rgba(255,255,255,.7)}
+.transport{justify-content:center}
+.ctl{border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:6px 10px;font-size:13px;line-height:1;min-width:44px;min-height:44px}
+.ctl:hover{border-color:rgba(255,255,255,.4)}
+#playBtn{background:#ff006e;color:#fff;font-weight:700;border-radius:999px;padding:8px 20px;font-size:14px;min-height:44px}
+#playBtn:active{transform:scale(.95)}
+#playBtn:disabled{opacity:.4}
+.chip{border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:4px 10px;font-size:12px}
+.chip:hover{border-color:rgba(255,255,255,.4)}
+.chip[aria-pressed="true"]{border-color:#00f0ff;background:rgba(0,240,255,.2)}
+.pill{border-radius:999px}
+.pill:hover{border-color:#ff006e}
+#voiceStatus{font-size:12px;color:rgba(255,255,255,.6)}
+.slider{display:block;font-size:12px;color:rgba(255,255,255,.7);margin-top:12px}
+.slider .top{display:flex;justify-content:space-between;margin-bottom:4px}
+.slider output{font-variant-numeric:tabular-nums}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent}
+input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(0,240,255,.55),rgba(255,0,110,.55))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:26px;height:26px;margin-top:-10px;border-radius:50%;background:#fff;border:2px solid #00f0ff;box-shadow:0 0 10px rgba(0,240,255,.8)}
+input[type=range]::-moz-range-track{height:6px;border-radius:3px;background:linear-gradient(90deg,rgba(0,240,255,.55),rgba(255,0,110,.55))}
+input[type=range]::-moz-range-thumb{width:22px;height:22px;border-radius:50%;background:#fff;border:2px solid #00f0ff;box-shadow:0 0 10px rgba(0,240,255,.8)}
+.hint{width:100%;font-size:11px;line-height:1.6;color:rgba(255,255,255,.45)}
+#editor{margin-top:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.8);color:#fff;border-radius:12px;padding:12px}
+#libRow{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-bottom:8px}
+.libItem{display:flex;align-items:center;gap:4px;border:1px solid rgba(255,255,255,.2);border-radius:999px;padding:2px 8px;font-size:12px}
+.libItem.cur{border-color:#00f0ff;background:rgba(0,240,255,.2)}
+.libItem .t{max-width:112px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.libItem .ic{color:rgba(255,255,255,.5)}
+.libItem .ic:hover{color:#fff}
+#editor label{font-size:12px;color:rgba(255,255,255,.6);letter-spacing:.05em}
+#scriptInput{width:100%;height:160px;resize:none;margin-top:6px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.4);color:#fff;border-radius:8px;padding:12px;font-size:14px;line-height:1.6;outline:none;font-family:inherit}
+#scriptInput:focus{border-color:#00f0ff}
+.edBtns{display:flex;gap:8px;margin-top:8px}
+#uploadBtn{border:1px solid rgba(255,255,255,.2);border-radius:6px;padding:6px 12px;font-size:12px}
+#uploadBtn:hover{border-color:#00f0ff}
+#uploadBtn:disabled{opacity:.5}
+#commitBtn{background:#ff006e;color:#fff;font-weight:700;border-radius:6px;padding:6px 16px;font-size:12px}
+#commitBtn:active{transform:scale(.95)}
+#commitBtn:disabled{opacity:.4}
+#fileErr{font-size:12px;color:#ff006e;margin-top:8px}
+#expandDock{margin-top:8px;width:100%;border:1px solid rgba(128,128,128,.4);border-radius:8px;padding:6px;font-size:12px}
+#expandDock:hover{border-color:#00f0ff}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div id="root" class="bg-black">
+  <div id="progress" aria-hidden="true"></div>
+  <header id="topbar">
+    <span class="brand"><span class="grad">NEON HORIZON</span><span class="dim"> · 口播提词器</span><span class="dim" id="stats" hidden></span></span>
+    <div class="hbtns">
+      <button type="button" class="hbtn" id="fsBtn" aria-label="全屏显示" title="全屏显示文稿">⛶ 全屏</button>
+      <button type="button" class="hbtn" id="editBtn">编辑稿件</button>
+    </div>
+  </header>
+  <button type="button" id="exitFs" aria-label="退出全屏" hidden>✕ 退出全屏</button>
+  <p id="fsHint" hidden>浏览器栏藏不掉？iOS/安卓：菜单或分享 →「添加到主屏幕」，从桌面图标打开即真·全屏（无地址栏）。</p>
+
+  <div id="viewport" class="focus">
+    <div id="guide" aria-hidden="true"></div>
+    <div id="contText" class="tp-text"></div>
+    <div id="pageText" hidden></div>
+  </div>
+
+  <footer id="footer">
+    <div id="dock">
+      <div class="row transport">
+        <button type="button" class="ctl" id="stepBack" aria-label="回退一行">⏮</button>
+        <button type="button" id="playBtn" aria-label="播放">▶ 播放</button>
+        <button type="button" class="ctl" id="stepFwd" aria-label="前进一行">⏭</button>
+        <button type="button" class="ctl" id="resetBtn" aria-label="回到开头">↺</button>
+      </div>
+      <div class="row">
+        <span class="lab">驱动</span>
+        <button type="button" class="chip" data-drive="speed" aria-pressed="true">定速滚动</button>
+        <button type="button" class="chip" data-drive="voice" aria-pressed="false">🎙 语音跟随</button>
+        <span id="voiceStatus" role="status" hidden></span>
+      </div>
+      <label class="slider"><span class="top"><span>速度（字/分）</span><output id="wpmOut">160</output></span>
+        <input type="range" id="wpm" min="20" max="320" step="2" value="160"></label>
+      <label class="slider"><span class="top"><span>字号（px）</span><output id="fontOut">32</output></span>
+        <input type="range" id="fontSize" min="18" max="72" step="2" value="32"></label>
+      <div class="row"><span class="lab">背景</span>
+        <button type="button" class="chip" data-bg="black" aria-pressed="true">黑</button>
+        <button type="button" class="chip" data-bg="white" aria-pressed="false">白</button>
+        <button type="button" class="chip" data-bg="neon" aria-pressed="false">霓虹</button>
+      </div>
+      <div class="row"><span class="lab">镜像</span>
+        <button type="button" class="chip" id="mirrorBtn" aria-pressed="false">关闭</button>
+      </div>
+      <div class="row"><span class="lab">模式</span>
+        <button type="button" class="chip" data-mode="continuous" aria-pressed="true">连续滚动</button>
+        <button type="button" class="chip" data-mode="paging" aria-pressed="false">翻页</button>
+      </div>
+      <div class="row"><span class="lab">预设</span>
+        <button type="button" class="chip pill" data-preset="black,36">演播室</button>
+        <button type="button" class="chip pill" data-preset="neon,40">霓虹秀</button>
+        <button type="button" class="chip pill" data-preset="white,32">白天白底</button>
+        <button type="button" class="chip pill" data-preset="black,56">大字远读</button>
+        <span class="hint">蓝牙翻页器/键盘：空格·Enter 播放暂停，PageDown·↓ 前进，PageUp·↑ 后退，→ 速度+10，← 速度-10</span>
+        <button type="button" class="chip pill" id="focusBtn" aria-pressed="true">焦点带开</button>
+      </div>
+    </div>
+
+    <div id="editor" hidden>
+      <div id="libRow"><span class="lab">稿件库</span><span id="libList"></span>
+        <button type="button" class="chip pill" id="newScript" style="border-style:dashed">＋ 新稿件</button>
+        <button type="button" class="chip pill" id="saveToLib" hidden>存入稿件库</button>
+      </div>
+      <label for="scriptInput">粘贴或上传口播稿（.txt / .docx）</label>
+      <textarea id="scriptInput" placeholder="在这里粘贴你的口播文案，或用下面按钮上传文档…"></textarea>
+      <div class="edBtns">
+        <button type="button" id="uploadBtn">上传文档</button>
+        <button type="button" id="commitBtn" aria-label="加载到提词器" disabled>✓ 加载到提词器</button>
+        <input type="file" id="fileInput" accept=".txt,.docx" hidden>
+      </div>
+      <p id="fileErr" hidden></p>
+    </div>
+
+    <button type="button" id="expandDock" hidden>⚙ 展开控制面板</button>
+  </footer>
+</div>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const clamp=(v,lo,hi)=>Math.min(hi,Math.max(lo,v));
+const els={root:$("root"),progress:$("progress"),topbar:$("topbar"),stats:$("stats"),viewport:$("viewport"),
+guide:$("guide"),contText:$("contText"),pageText:$("pageText"),footer:$("footer"),dock:$("dock"),
+playBtn:$("playBtn"),voiceStatus:$("voiceStatus"),wpm:$("wpm"),wpmOut:$("wpmOut"),
+fontSize:$("fontSize"),fontOut:$("fontOut"),mirrorBtn:$("mirrorBtn"),focusBtn:$("focusBtn"),
+editor:$("editor"),libList:$("libList"),saveToLib:$("saveToLib"),scriptInput:$("scriptInput"),
+uploadBtn:$("uploadBtn"),commitBtn:$("commitBtn"),fileInput:$("fileInput"),fileErr:$("fileErr"),
+editBtn:$("editBtn"),exitFs:$("exitFs"),fsHint:$("fsHint"),expandDock:$("expandDock")};
+
+/* ---------- 状态（localStorage 键与旧版完全一致，稿件不丢） ---------- */
+const S={scriptText:"",wpm:160,fontSizePx:32,mirror:false,bg:"black",mode:"continuous",
+playing:false,focusBand:true,driveMode:"speed",immersive:false,fsNative:false,
+panelOpen:true,inputOpen:false,library:[],currentScriptId:null};
+const KEY="neon-teleprompter:v1",LIB_KEY="neon-teleprompter:library:v1",CUR_KEY="neon-teleprompter:library-current:v1";
+function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
+function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+function loadState(){
+  try{const v=JSON.parse(lsGet(KEY)||"null");
+    if(!v||typeof v!=="object"||Array.isArray(v))return null;
+    const out={};
+    if(typeof v.offsetPx==="number"&&isFinite(v.offsetPx)&&v.offsetPx>=0)out.offsetPx=v.offsetPx;
+    if(typeof v.wpm==="number"&&v.wpm>0)out.wpm=clamp(v.wpm,20,320);
+    if(typeof v.fontSizePx==="number"&&v.fontSizePx>0)out.fontSizePx=clamp(v.fontSizePx,18,72);
+    if(typeof v.mirror==="boolean")out.mirror=v.mirror;
+    if(v.bg==="black"||v.bg==="white"||v.bg==="neon")out.bg=v.bg;
+    if(v.mode==="continuous"||v.mode==="paging")out.mode=v.mode;
+    if(typeof v.scriptText==="string")out.scriptText=v.scriptText;
+    return Object.keys(out).length?out:null;
+  }catch(e){return null}
+}
+function loadLibrary(){
+  try{const v=JSON.parse(lsGet(LIB_KEY)||"null");
+    if(!Array.isArray(v))return[];
+    return v.filter(x=>x&&typeof x==="object"&&typeof x.id==="string"&&typeof x.title==="string"&&typeof x.text==="string");
+  }catch(e){return[]}
+}
+const saveLibrary=()=>lsSet(LIB_KEY,JSON.stringify(S.library));
+function saveCurrentId(){try{S.currentScriptId?localStorage.setItem(CUR_KEY,S.currentScriptId):localStorage.removeItem(CUR_KEY)}catch(e){}}
+const newScriptId=()=>"s-"+Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,7);
+function titleFromText(t){const f=t.trim().split("\n")[0]?.trim()||"";return f?f.slice(0,18):"未命名稿件"}
+
+/* ---------- 滚动引擎：transform GPU 合成，热路径零分配 ---------- */
+const scroller=(()=>{
+  let offset=0,playing=false,rafId=null,lastT=0,frame=0,speedScale=0,maxOffset=0;
+  const el=els.contText;
+  const apply=()=>{el.style.transform="translateY("+(-offset)+"px)"};
+  const computeMax=()=>Math.max(0,el.scrollHeight-els.viewport.clientHeight);
+  function recompute(){maxOffset=computeMax();if(offset>maxOffset){offset=maxOffset;apply()}}
+  const ro=new ResizeObserver(recompute);ro.observe(els.viewport);ro.observe(el);
+  if(document.fonts)document.fonts.ready.then(recompute).catch(()=>{});
+  function tick(t){
+    if(!playing)return;
+    if(++frame%30===0)recompute();
+    const dt=Math.min(64,t-lastT);lastT=t;
+    speedScale=Math.min(1,speedScale+dt/600);
+    offset+=(90*(S.fontSizePx/32)*(S.wpm/160)*speedScale/1000)*dt;
+    if(offset>=maxOffset){offset=maxOffset;apply();playing=false;rafId=null;setPlaying(false);return}
+    apply();rafId=requestAnimationFrame(tick);
+  }
+  return{
+    play(){if(playing)return;recompute();
+      if(maxOffset>0&&offset>=maxOffset){offset=0;apply()}
+      playing=true;speedScale=0;lastT=performance.now();rafId=requestAnimationFrame(tick)},
+    pause(){const was=playing;playing=false;if(rafId!=null){cancelAnimationFrame(rafId);rafId=null}return was},
+    isPlaying:()=>playing,
+    step(dir){recompute();offset=clamp(offset+dir*S.fontSizePx*1.5,0,maxOffset);apply();return Math.round(offset)},
+    getOffsetPx:()=>Math.round(offset),
+    getMaxOffsetPx(){recompute();return Math.round(maxOffset)},
+    getProgress:()=>maxOffset>0?Math.min(1,offset/maxOffset):0,
+    setOffsetPx(px){recompute();offset=clamp(px,0,maxOffset);apply()},
+    recompute
+  };
+})();
+
+/* ---------- 语音跟随：归一化+字符级模糊匹配（零分配热路径） ---------- */
+const STRIP=/[\s，。！？、；：「」『』（）()《》〈〉“”‘’"'.,!?;:~～·…—\-_=+*#\/\\|@#$%^&<>`]/g;
+const normalize=s=>s.replace(STRIP,"").toLowerCase();
+function locateRange(scriptNorm,tail,expectedPos,lo,hi){
+  let bestScore=-Infinity,bestEnd=-1,bestRatio=0;
+  const tl=tail.length;
+  for(let end=Math.max(4,lo);end<=Math.min(scriptNorm.length,hi);end++){
+    const segLen=Math.min(tl,end),start=end-segLen,tOff=tl-segLen;
+    const need=Math.max(4,Math.ceil(segLen*0.6));
+    let match=0;
+    for(let i=0;i<segLen;i++){
+      if(scriptNorm.charCodeAt(start+i)===tail.charCodeAt(tOff+i))match++;
+      else if(match+(segLen-i-1)<need)break;
+    }
+    const ratio=match/segLen;
+    if(match<4||ratio<0.6)continue;
+    const score=match-(segLen-match)*1.5-Math.min(6,Math.abs(end-expectedPos)*0.02);
+    if(score>bestScore){bestScore=score;bestEnd=end;bestRatio=ratio}
+  }
+  return{end:bestEnd,ratio:bestRatio};
+}
+function locateInScript(scriptNorm,heardTail,expectedPos){
+  const tail=heardTail.slice(-24);
+  if(tail.length<4||!scriptNorm.length)return-1;
+  const win=locateRange(scriptNorm,tail,expectedPos,expectedPos-40,expectedPos+200);
+  if(win.end>0&&win.ratio>=0.72)return win.end;
+  const full=locateRange(scriptNorm,tail,expectedPos,4,scriptNorm.length);
+  return full.end>0?full.end:win.end;
+}
+/* 预测推进+临界阻尼弹簧：掩盖识别延迟，绝不跳变 */
+class VoiceTracker{
+  constructor(){this.matched=0;this.matchedAt=0;this.rate=3.6;this.hasMatch=false}
+  feed(endPos,now){
+    if(this.hasMatch){
+      const dt=(now-this.matchedAt)/1000,delta=endPos-this.matched;
+      if(dt>=0.15&&dt<=4&&delta>=0&&delta<=48){
+        if(delta>=2)this.rate=this.rate*0.62+clamp(delta/dt,0,11)*0.38;
+      }else if(delta<-12||delta>48)this.rate=3.6;
+    }
+    this.matched=endPos;this.matchedAt=now;this.hasMatch=true;
+  }
+  predict(now){
+    if(!this.hasMatch)return 0;
+    const el=Math.max(0,now-this.matchedAt);
+    const eff=el<=900?el:900+800*(1-Math.exp(-(el-900)/800));
+    return this.matched+Math.min(26,this.rate*eff/1000)+clamp(this.rate*0.6,2,10);
+  }
+  predictVelocity(now){
+    if(!this.hasMatch)return 0;
+    const el=Math.max(0,now-this.matchedAt);
+    if(Math.min(26,this.rate*Math.min(el,900)/1000)>=26)return 0;
+    return el<=900?this.rate:this.rate*Math.exp(-(el-900)/800);
+  }
+}
+class SmoothChase{
+  constructor(x){this.x=x;this.v=0}
+  step(dtSec,target,targetVel){
+    const dt=clamp(dtSec,0,0.05);if(!dt)return this.x;
+    const a=36*(target-this.x)+12*((targetVel||0)-this.v);
+    this.v=clamp(this.v+a*dt,-1000,1000);this.x+=this.v*dt;return this.x;
+  }
+}
+let voiceStop=null,voiceRaf=0;
+function setVoiceStatus(state,matched,heard,message){
+  const show=S.driveMode==="voice"||!!message;
+  els.voiceStatus.hidden=!show;
+  els.voiceStatus.textContent=state==="listening"
+    ?"聆听中 · 已定位 "+matched+" 字"+(heard?" ·「"+heard.slice(-12)+"」":"")
+    :(message||"启动中…");
+}
+function stopVoice(){
+  if(voiceStop){voiceStop();voiceStop=null}
+  if(voiceRaf){cancelAnimationFrame(voiceRaf);voiceRaf=0}
+}
+function startVoice(){
+  stopVoice();
+  let scriptRaw=S.scriptText,scriptNorm=normalize(scriptRaw);
+  if(!scriptNorm){
+    setDriveMode("speed");
+    setVoiceStatus("error",0,"","先放稿件，再开语音跟随");
+    return;
+  }
+  const Ctor=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!Ctor){
+    setDriveMode("speed");
+    setVoiceStatus("error",0,"","此浏览器不支持语音识别（建议 Chrome / Edge / Safari）");
+    return;
+  }
+  let expectedPos=Math.round(scroller.getProgress()*scriptNorm.length);
+  const tracker=new VoiceTracker();tracker.feed(expectedPos,performance.now());
+  const chase=new SmoothChase(scroller.getOffsetPx());
+  let maxOffsetPx=scroller.getMaxOffsetPx(),lastMaxRefresh=performance.now(),lastStatusAt=0;
+  setVoiceStatus("listening",expectedPos,"");
+  let pendingTail=null,locateTimer=null,lastLocateAt=0;
+  const doLocate=()=>{
+    locateTimer=null;if(!pendingTail)return;
+    const tail=pendingTail;pendingTail=null;lastLocateAt=performance.now();
+    if(S.scriptText!==scriptRaw){scriptRaw=S.scriptText;scriptNorm=normalize(scriptRaw)}
+    if(!scriptNorm)return;
+    const end=locateInScript(scriptNorm,tail.norm,expectedPos),now=performance.now();
+    if(end>0){expectedPos=end;tracker.feed(end,now)}
+    if(now-lastStatusAt>=500){lastStatusAt=now;setVoiceStatus("listening",tracker.matched,tail.raw)}
+  };
+  const rec=new Ctor();
+  rec.lang="zh-CN";rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+  let stopped=false,finalText="",restartTimer=null,netErrors=0;
+  rec.onresult=e=>{
+    netErrors=0;let interim="";
+    for(let i=e.resultIndex;i<e.results.length;i++){
+      const r=e.results[i];
+      if(r.isFinal)finalText+=r[0].transcript;else interim+=r[0].transcript;
+    }
+    if(finalText.length>400)finalText=finalText.slice(-200);
+    const raw=(finalText+interim).slice(-60);
+    pendingTail={norm:normalize(raw),raw};
+    const wait=90-(performance.now()-lastLocateAt);
+    if(wait<=0)doLocate();
+    else if(!locateTimer)locateTimer=setTimeout(doLocate,wait);
+  };
+  const fail=msg=>{stopped=true;setDriveMode("speed");setVoiceStatus("error",0,"",msg)};
+  rec.onerror=e=>{
+    if(stopped)return;
+    if(e.error==="not-allowed"||e.error==="service-not-allowed")fail("麦克风权限被拒绝，语音跟随已关闭");
+    else if(e.error==="network"&&++netErrors>=3)fail("语音识别服务连不上（Chrome 走谷歌服务），已降级回定速滚动");
+  };
+  rec.onend=()=>{
+    if(stopped)return;
+    restartTimer=setTimeout(()=>{if(!stopped)try{rec.start()}catch(e){}},250);
+  };
+  try{rec.start()}catch(e){fail("语音识别启动失败，已降级回定速滚动");return}
+  voiceStop=()=>{
+    stopped=true;
+    if(restartTimer)clearTimeout(restartTimer);
+    if(locateTimer)clearTimeout(locateTimer);
+    try{rec.stop()}catch(e){}
+  };
+  let lastT=performance.now();
+  const tick=()=>{
+    const now=performance.now(),dt=(now-lastT)/1000;lastT=now;
+    if(scriptNorm.length>0){
+      if(now-lastMaxRefresh>2000){maxOffsetPx=scroller.getMaxOffsetPx();lastMaxRefresh=now}
+      const pxPerChar=maxOffsetPx/scriptNorm.length;
+      const x=chase.step(dt,tracker.predict(now)*pxPerChar,tracker.predictVelocity(now)*pxPerChar);
+      if(Math.abs(x-scroller.getOffsetPx())>0.05)scroller.setOffsetPx(x);
+    }
+    voiceRaf=requestAnimationFrame(tick);
+  };
+  voiceRaf=requestAnimationFrame(tick);
+}
+
+/* ---------- 直写 DOM 渲染（无框架重渲染） ---------- */
+function renderStats(){
+  const n=S.scriptText.replace(/\s/g,"").length;
+  if(!n){els.stats.hidden=true;return}
+  const eta=n/Math.max(1,S.wpm);
+  const label=eta>=1?eta.toFixed(1)+" 分钟":Math.round(eta*60)+" 秒";
+  els.stats.hidden=false;
+  els.stats.textContent=" "+n+" 字 · 约 "+label+" · ";
+  const pct=document.createElement("span");pct.id="progressPct";pct.textContent=lastPct+"%";
+  els.stats.appendChild(pct);
+}
+function renderText(){
+  const t=S.scriptText||"\n";
+  els.contText.textContent=t;els.pageText.textContent=t;
+  els.contText.style.fontSize=S.fontSizePx+"px";
+  els.pageText.style.fontSize=S.fontSizePx+"px";
+  renderStats();
+  els.commitBtn.disabled=!S.scriptText.trim();
+  els.saveToLib.hidden=!(!S.currentScriptId&&S.scriptText.trim());
+  requestAnimationFrame(()=>scroller.recompute());
+}
+function pressBtns(attr,val){
+  document.querySelectorAll("[data-"+attr+"]").forEach(b=>
+    b.setAttribute("aria-pressed",String(b.dataset[attr]===val)));
+}
+function renderSettings(){
+  els.root.className="bg-"+S.bg;
+  els.viewport.classList.toggle("mirror",S.mirror);
+  els.viewport.classList.toggle("focus",S.focusBand);
+  els.viewport.classList.toggle("paging",S.mode==="paging");
+  els.guide.hidden=S.mode!=="continuous";
+  els.contText.hidden=S.mode!=="continuous";
+  els.pageText.hidden=S.mode!=="paging";
+  els.wpm.value=S.wpm;els.wpmOut.textContent=S.wpm;
+  els.fontSize.value=S.fontSizePx;els.fontOut.textContent=S.fontSizePx;
+  els.mirrorBtn.setAttribute("aria-pressed",String(S.mirror));
+  els.mirrorBtn.textContent=S.mirror?"已开（前置镜头用）":"关闭";
+  els.focusBtn.setAttribute("aria-pressed",String(S.focusBand));
+  els.focusBtn.textContent="焦点带"+(S.focusBand?"开":"关");
+  pressBtns("bg",S.bg);pressBtns("mode",S.mode);pressBtns("drive",S.driveMode);
+  els.playBtn.disabled=S.mode==="paging";
+  renderStats();
+}
+function renderChrome(){
+  els.topbar.hidden=S.immersive;
+  els.footer.hidden=S.immersive;
+  els.exitFs.hidden=!S.immersive;
+  const standalone=!!navigator.standalone;
+  els.fsHint.hidden=!(S.immersive&&!S.fsNative&&!standalone);
+  els.dock.hidden=!S.panelOpen;
+  els.expandDock.hidden=S.panelOpen;
+  els.editor.hidden=!S.inputOpen;
+  els.editBtn.textContent=S.inputOpen?"收起输入":"编辑稿件";
+}
+function renderLibrary(){
+  els.libList.textContent="";
+  for(const s of S.library){
+    const wrap=document.createElement("span");
+    wrap.className="libItem"+(s.id===S.currentScriptId?" cur":"");
+    const t=document.createElement("button");t.type="button";t.className="t";t.textContent=s.title;
+    t.onclick=()=>switchScript(s);
+    const rn=document.createElement("button");rn.type="button";rn.className="ic";rn.textContent="✎";
+    rn.setAttribute("aria-label","重命名 "+s.title);rn.onclick=()=>renameScript(s);
+    const del=document.createElement("button");del.type="button";del.className="ic";del.textContent="✕";
+    del.setAttribute("aria-label","删除 "+s.title);del.onclick=()=>deleteScript(s);
+    wrap.append(t,rn,del);els.libList.appendChild(wrap);
+  }
+  els.saveToLib.hidden=!(!S.currentScriptId&&S.scriptText.trim());
+}
+
+/* ---------- 播放/模式/驱动 ---------- */
+let lastOffset=0;
+function setPlaying(v){
+  S.playing=v;
+  els.playBtn.textContent=v?"⏸ 暂停":"▶ 播放";
+  els.playBtn.setAttribute("aria-label",v?"暂停":"播放");
+  if(v&&S.mode==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
+  updateWakeLock();
+}
+function setMode(m){
+  if(S.mode===m){renderSettings();return}
+  if(S.mode==="continuous")lastOffset=scroller.getOffsetPx();
+  S.mode=m;
+  if(m==="paging")setDriveMode("speed");
+  renderSettings();
+  if(m==="continuous")requestAnimationFrame(()=>scroller.setOffsetPx(lastOffset));
+  if(S.playing&&m==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
+}
+function setDriveMode(d){
+  S.driveMode=d;
+  if(d==="voice"){
+    if(S.mode!=="continuous")setMode("continuous");
+    scroller.pause();
+    renderSettings();startVoice();
+  }else{
+    stopVoice();renderSettings();
+    if(S.playing&&S.mode==="continuous")scroller.play();
+  }
+  updateWakeLock();
+}
+function handleStep(dir){
+  if(S.mode==="continuous")scroller.step(dir);
+  else els.viewport.scrollBy({top:dir*els.viewport.clientHeight,behavior:"smooth"});
+}
+function handleReset(){
+  if(S.mode==="continuous")scroller.setOffsetPx(0);
+  else els.viewport.scrollTo({top:0,behavior:"smooth"});
+}
+function commitScript(){
+  S.inputOpen=false;renderChrome();
+  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
+  else els.viewport.scrollTo({top:0});
+}
+
+/* ---------- 稿件库 ---------- */
+let libSaveTimer=null;
+function scheduleLibSave(){
+  if(!S.currentScriptId||!S.scriptText.trim())return;
+  clearTimeout(libSaveTimer);
+  libSaveTimer=setTimeout(()=>{
+    const idx=S.library.findIndex(s=>s.id===S.currentScriptId);
+    const entry={id:S.currentScriptId,
+      title:idx>=0&&S.library[idx].title!=="未命名稿件"?S.library[idx].title:titleFromText(S.scriptText),
+      text:S.scriptText,updatedAt:Date.now()};
+    if(idx>=0)S.library[idx]=entry;else S.library.unshift(entry);
+    saveLibrary();renderLibrary();
+  },800);
+}
+function switchScript(s){
+  S.currentScriptId=s.id;saveCurrentId();S.scriptText=s.text;
+  els.scriptInput.value=s.text;renderText();renderLibrary();
+  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
+  else els.viewport.scrollTo({top:0});
+}
+function createScript(){
+  S.currentScriptId=newScriptId();saveCurrentId();S.scriptText="";
+  els.scriptInput.value="";S.inputOpen=true;
+  renderText();renderLibrary();renderChrome();
+  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
+  else els.viewport.scrollTo({top:0});
+}
+function renameScript(s){
+  const name=window.prompt("稿件名",s.title);
+  if(!name||!name.trim())return;
+  s.title=name.trim();saveLibrary();renderLibrary();
+}
+function deleteScript(s){
+  if(!window.confirm("删除稿件「"+s.title+"」？"))return;
+  S.library=S.library.filter(x=>x.id!==s.id);saveLibrary();
+  if(S.currentScriptId===s.id){S.currentScriptId=null;saveCurrentId()}
+  renderLibrary();
+}
+
+/* ---------- 文件导入：txt 直读；docx 原生解 zip+XML（零依赖） ---------- */
+async function docxToText(buf){
+  const dv=new DataView(buf),u8=new Uint8Array(buf);
+  let eocd=-1;
+  for(let i=buf.byteLength-22;i>=Math.max(0,buf.byteLength-65557);i--)
+    if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}
+  if(eocd<0)throw new Error("不是有效的 docx 文件");
+  const count=dv.getUint16(eocd+10,true);
+  let p=dv.getUint32(eocd+16,true),entry=null;
+  const dec=new TextDecoder();
+  for(let n=0;n<count;n++){
+    if(dv.getUint32(p,true)!==0x02014b50)break;
+    const method=dv.getUint16(p+10,true),compSize=dv.getUint32(p+20,true);
+    const nameLen=dv.getUint16(p+28,true),extraLen=dv.getUint16(p+30,true),commentLen=dv.getUint16(p+32,true);
+    const localOff=dv.getUint32(p+42,true);
+    const name=dec.decode(u8.subarray(p+46,p+46+nameLen));
+    if(name==="word/document.xml")entry={method,compSize,localOff};
+    p+=46+nameLen+extraLen+commentLen;
+  }
+  if(!entry)throw new Error("docx 里没有正文（word/document.xml）");
+  const lp=entry.localOff;
+  if(dv.getUint32(lp,true)!==0x04034b50)throw new Error("docx 结构损坏");
+  const dataStart=lp+30+dv.getUint16(lp+26,true)+dv.getUint16(lp+28,true);
+  const comp=u8.subarray(dataStart,dataStart+entry.compSize);
+  let xmlBytes;
+  if(entry.method===0)xmlBytes=comp;
+  else if(entry.method===8){
+    if(typeof DecompressionStream==="undefined")throw new Error("此浏览器不支持解压 docx，请换 Chrome/Edge/Safari 新版");
+    const stream=new Blob([comp]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    xmlBytes=new Uint8Array(await new Response(stream).arrayBuffer());
+  }else throw new Error("docx 压缩方式不支持（method "+entry.method+"）");
+  let xml=dec.decode(xmlBytes);
+  xml=xml.replace(/<w:tab[^>]*\/>/g,"\t").replace(/<w:br[^>]*\/>/g,"\n")
+         .replace(/<\/w:p>/g,"\n").replace(/<[^>]+>/g,"");
+  const ta=document.createElement("textarea");ta.innerHTML=xml;
+  return ta.value.replace(/\n{3,}/g,"\n\n").trim();
+}
+async function handleFile(f){
+  els.fileErr.hidden=true;
+  const fail=m=>{els.fileErr.textContent=m;els.fileErr.hidden=false};
+  if(f.size===0)return fail("文件为空，请重新选择。");
+  if(f.size>10*1024*1024)return fail("文件过大（超过 10MB），建议拆分或只粘贴需要的部分。");
+  els.uploadBtn.disabled=true;els.uploadBtn.textContent="解析中…";
+  try{
+    const name=f.name.toLowerCase();
+    let text;
+    if(name.endsWith(".txt"))text=await f.text();
+    else if(name.endsWith(".docx"))text=await docxToText(await f.arrayBuffer());
+    else if(name.endsWith(".doc"))return fail("老式 .doc 无法解析：请先在 Word 里另存为 .txt / .docx 再上传。");
+    else return fail("暂不支持「"+f.name+"」这种格式，请改用 .txt / .docx。");
+    S.scriptText=text;els.scriptInput.value=text;renderText();scheduleLibSave();
+  }catch(e){fail("解析失败："+(e&&e.message||e))}
+  finally{els.uploadBtn.disabled=false;els.uploadBtn.textContent="上传文档"}
+}
+
+/* ---------- 全屏/沉浸 ---------- */
+const getFsEl=()=>document.fullscreenElement||document.webkitFullscreenElement||null;
+async function toggleFullscreen(){
+  try{
+    if(getFsEl()){
+      if(document.exitFullscreen)await document.exitFullscreen();
+      else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+    }else{
+      const el=document.documentElement;
+      if(el.requestFullscreen)await el.requestFullscreen({navigationUI:"hide"});
+      else if(el.webkitRequestFullscreen)el.webkitRequestFullscreen();
+      else{S.immersive=true;renderChrome()}
+    }
+  }catch(e){S.immersive=true;renderChrome()}
+}
+function exitFullscreen(){
+  if(getFsEl()){
+    if(document.exitFullscreen)document.exitFullscreen().catch(()=>{});
+    else if(document.webkitExitFullscreen)document.webkitExitFullscreen();
+  }
+  S.immersive=false;S.fsNative=false;renderChrome();
+}
+function onFsChange(){
+  const on=!!getFsEl();S.fsNative=on;S.immersive=on;renderChrome();
+}
+document.addEventListener("fullscreenchange",onFsChange);
+document.addEventListener("webkitfullscreenchange",onFsChange);
+
+/* ---------- 防息屏 Wake Lock（特性检测降级） ---------- */
+let wakeLock=null,wakeWanted=false;
+function updateWakeLock(){
+  wakeWanted=S.playing||S.driveMode==="voice";
+  if(wakeWanted&&!wakeLock&&navigator.wakeLock){
+    navigator.wakeLock.request("screen").then(l=>{
+      if(!wakeWanted){l.release().catch(()=>{});return}
+      wakeLock=l;
+      if(l.addEventListener)l.addEventListener("release",()=>{if(wakeLock===l)wakeLock=null});
+    }).catch(()=>{});
+  }else if(!wakeWanted&&wakeLock){
+    wakeLock.release().catch(()=>{});wakeLock=null;
+  }
+}
+
+/* ---------- 持久化 ---------- */
+function persist(){
+  lsSet(KEY,JSON.stringify({
+    offsetPx:S.mode==="continuous"?scroller.getOffsetPx():Math.round(els.viewport.scrollTop),
+    wpm:S.wpm,fontSizePx:S.fontSizePx,mirror:S.mirror,bg:S.bg,mode:S.mode,scriptText:S.scriptText}));
+}
+setInterval(persist,2000);
+window.addEventListener("pagehide",persist);
+window.addEventListener("beforeunload",persist);
+let wasPlayingBeforeHidden=false;
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="hidden"){
+    wasPlayingBeforeHidden=S.playing&&S.mode==="continuous";
+    if(S.playing){scroller.pause();setPlaying(false)}
+    persist();
+  }else{
+    if(wasPlayingBeforeHidden&&S.mode==="continuous"){wasPlayingBeforeHidden=false;setPlaying(true)}
+    if(wakeWanted&&!wakeLock)updateWakeLock();
+  }
+});
+
+/* ---------- 进度直写 DOM（4Hz，零重渲染） ---------- */
+let lastPct=-1;
+setInterval(()=>{
+  let p=0;
+  if(S.mode==="continuous")p=scroller.getProgress();
+  else{const v=els.viewport;p=v.scrollHeight>v.clientHeight?v.scrollTop/(v.scrollHeight-v.clientHeight):0}
+  const pct=Math.round(clamp(p,0,1)*100);
+  if(pct===lastPct)return;lastPct=pct;
+  els.progress.style.width=pct+"%";
+  const el=document.getElementById("progressPct");if(el)el.textContent=pct+"%";
+},250);
+
+/* ---------- 手势：单击播放/双击回退/长按面板/拖动 scrub ---------- */
+let downInfo=null,lastTapT=0,singleTapTimer=null,longPressTimer=null;
+els.viewport.addEventListener("pointerdown",e=>{
+  if(S.mode==="continuous")try{els.viewport.setPointerCapture(e.pointerId)}catch(err){}
+  downInfo={x:e.clientX,y:e.clientY,t:performance.now(),baseOffset:scroller.getOffsetPx(),moved:false};
+  longPressTimer=setTimeout(()=>{if(downInfo&&!downInfo.moved){S.panelOpen=true;renderChrome()}},500);
+});
+els.viewport.addEventListener("pointermove",e=>{
+  const d=downInfo;if(!d)return;
+  const dx=e.clientX-d.x,dy=e.clientY-d.y;
+  if(Math.hypot(dx,dy)>8&&!d.moved){
+    d.moved=true;clearTimeout(longPressTimer);
+    if(S.mode==="continuous"&&S.playing){scroller.pause();setPlaying(false)}
+  }
+  if(d.moved&&S.mode==="continuous"&&!scroller.isPlaying())
+    scroller.setOffsetPx(d.baseOffset-dy);
+});
+els.viewport.addEventListener("pointerup",()=>{
+  clearTimeout(longPressTimer);
+  const d=downInfo;downInfo=null;if(!d)return;
+  const dt=performance.now()-d.t;
+  if(dt<250&&!d.moved){
+    const now=performance.now(),isDouble=now-lastTapT<350;lastTapT=now;
+    if(isDouble){
+      if(singleTapTimer){clearTimeout(singleTapTimer);singleTapTimer=null}
+      handleStep(-1);
+    }else{
+      if(S.mode!=="continuous")return;
+      clearTimeout(singleTapTimer);
+      singleTapTimer=setTimeout(()=>{
+        singleTapTimer=null;
+        if(!S.scriptText.trim()){S.inputOpen=true;renderChrome();return}
+        setPlaying(!S.playing);
+      },350);
+    }
+  }else if(singleTapTimer){clearTimeout(singleTapTimer);singleTapTimer=null}
+});
+const cancelGesture=()=>{
+  clearTimeout(longPressTimer);clearTimeout(singleTapTimer);
+  longPressTimer=singleTapTimer=null;downInfo=null;
+};
+els.viewport.addEventListener("pointercancel",cancelGesture);
+els.viewport.addEventListener("pointerleave",()=>{if(downInfo)clearTimeout(longPressTimer)});
+els.viewport.addEventListener("contextmenu",e=>e.preventDefault());
+
+/* ---------- 键盘+蓝牙翻页器 ---------- */
+window.addEventListener("keydown",e=>{
+  const t=e.target;
+  if(t&&(t.tagName==="TEXTAREA"||t.tagName==="INPUT"))return;
+  if(e.ctrlKey||e.metaKey||e.altKey)return;
+  if(e.code==="Space"||e.key==="Enter"){
+    e.preventDefault();
+    if(S.mode==="continuous"&&S.scriptText.trim())setPlaying(!S.playing);
+  }
+  else if(e.key==="ArrowDown"||e.key==="PageDown"){e.preventDefault();handleStep(1)}
+  else if(e.key==="ArrowUp"||e.key==="PageUp"){e.preventDefault();handleStep(-1)}
+  else if(e.key==="ArrowRight"){e.preventDefault();setWpm(S.wpm+10)}
+  else if(e.key==="ArrowLeft"){e.preventDefault();setWpm(S.wpm-10)}
+  else if(e.key==="f"||e.key==="F")toggleFullscreen();
+  else if(e.key==="r"||e.key==="R")handleReset();
+});
+
+/* ---------- 控件事件 ---------- */
+function setWpm(v){S.wpm=clamp(Math.round(v),20,320);els.wpm.value=S.wpm;els.wpmOut.textContent=S.wpm;renderStats()}
+function setFontSize(v){S.fontSizePx=clamp(Math.round(v),18,72);els.fontSize.value=S.fontSizePx;els.fontOut.textContent=S.fontSizePx;renderText()}
+els.playBtn.onclick=()=>{
+  if(!S.scriptText.trim()){S.inputOpen=true;renderChrome();return}
+  setPlaying(!S.playing);
+};
+$("stepBack").onclick=()=>handleStep(-1);
+$("stepFwd").onclick=()=>handleStep(1);
+$("resetBtn").onclick=handleReset;
+els.wpm.oninput=e=>setWpm(+e.target.value);
+els.fontSize.oninput=e=>setFontSize(+e.target.value);
+document.querySelectorAll("[data-drive]").forEach(b=>b.onclick=()=>setDriveMode(b.dataset.drive));
+document.querySelectorAll("[data-bg]").forEach(b=>b.onclick=()=>{S.bg=b.dataset.bg;renderSettings()});
+document.querySelectorAll("[data-mode]").forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
+document.querySelectorAll("[data-preset]").forEach(b=>b.onclick=()=>{
+  const[bg,fs]=b.dataset.preset.split(",");S.bg=bg;setFontSize(+fs);renderSettings();
+});
+els.mirrorBtn.onclick=()=>{S.mirror=!S.mirror;renderSettings()};
+els.focusBtn.onclick=()=>{S.focusBand=!S.focusBand;renderSettings()};
+$("fsBtn").onclick=toggleFullscreen;
+els.exitFs.onclick=exitFullscreen;
+els.editBtn.onclick=()=>{S.inputOpen=!S.inputOpen;renderChrome()};
+els.expandDock.onclick=()=>{S.panelOpen=true;renderChrome()};
+$("newScript").onclick=createScript;
+els.saveToLib.onclick=()=>{S.currentScriptId=newScriptId();saveCurrentId();scheduleLibSave();renderLibrary()};
+els.scriptInput.oninput=e=>{S.scriptText=e.target.value;renderText();scheduleLibSave()};
+els.commitBtn.onclick=commitScript;
+els.uploadBtn.onclick=()=>els.fileInput.click();
+els.fileInput.onchange=e=>{
+  const f=e.target.files&&e.target.files[0];
+  if(f)handleFile(f);
+  e.target.value="";
+};
+
+/* ---------- 初始化：恢复旧数据 ---------- */
+(function init(){
+  S.library=loadLibrary();
+  S.currentScriptId=lsGet(CUR_KEY);
+  const saved=loadState();
+  let restoreOffset=null;
+  if(saved){
+    if(saved.wpm!=null)S.wpm=saved.wpm;
+    if(saved.fontSizePx!=null)S.fontSizePx=saved.fontSizePx;
+    if(saved.mirror!=null)S.mirror=saved.mirror;
+    if(saved.bg)S.bg=saved.bg;
+    if(saved.mode)S.mode=saved.mode;
+    if(saved.scriptText)S.scriptText=saved.scriptText;
+    restoreOffset=saved.offsetPx!=null?Math.max(0,saved.offsetPx):0;
+  }
+  els.scriptInput.value=S.scriptText;
+  renderSettings();renderText();renderLibrary();renderChrome();
+  if(restoreOffset!=null){
+    requestAnimationFrame(()=>{
+      if(S.mode==="continuous"){scroller.setOffsetPx(restoreOffset);lastOffset=restoreOffset}
+      else requestAnimationFrame(()=>{els.viewport.scrollTop=restoreOffset});
+    });
+  }
+  if("serviceWorker"in navigator)
+    navigator.serviceWorker.register(new URL("sw.js",location.href)).catch(()=>{});
+})();
+</script>
+</body>
+</html>
