@@ -144,6 +144,9 @@ export default function ControlsPanel(props: ControlsPanelProps) {
             {label}
           </button>
         ))}
+        <span className="w-full text-[11px] leading-relaxed text-white/45">
+          蓝牙翻页器/键盘：空格·Enter 播放暂停，PageDown·↓ 前进，PageUp·↑ 后退，→ 速度+10，← 速度-10
+        </span>
         <button type="button" onClick={() => setFocusBand(!focusBand)} aria-pressed={focusBand}
           className={`rounded-full border px-2.5 py-1 text-xs ${focusBand ? "border-neon-cyan bg-neon-cyan/20" : "border-white/20 hover:border-white/40"}`}>
           焦点带{focusBand ? "开" : "关"}

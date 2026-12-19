@@ -6,6 +6,10 @@ import ControlsPanel, { type Bg, type Mode, type DriveMode } from "./ControlsPan
 import { createScroller, type Scroller } from "@/lib/scrollEngine";
 import { saveState, loadState } from "@/lib/persist";
 import { normalize, locateInScript, startVoiceFollow, type VoiceFollower, type VoiceStatus } from "@/lib/voiceFollow";
+import {
+  loadLibrary, saveLibrary, loadCurrentId, saveCurrentId, newScriptId, titleFromText,
+  type LibraryScript,
+} from "@/lib/scriptLibrary";
 
 export default function Teleprompter() {
   const [scriptText, setScriptText] = useState("");
@@ -19,6 +23,8 @@ export default function Teleprompter() {
   const [driveMode, setDriveMode] = useState<DriveMode>("speed");
   const [voiceStatus, setVoiceStatus] = useState<VoiceStatus>({ state: "off", matchedChars: 0, heard: "" });
   const [recording, setRecording] = useState(false);
+  const [library, setLibrary] = useState<LibraryScript[]>([]);
+  const [currentScriptId, setCurrentScriptId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
 
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
@@ -69,6 +75,8 @@ export default function Teleprompter() {
   // Runs before the engine effect below (declaration order), so the first scroller
   // is created with fresh content. Saved mode/offset land via state + pending ref.
   useEffect(() => {
+    setLibrary(loadLibrary());
+    setCurrentScriptId(loadCurrentId());
     const saved = loadState();
     if (!saved) return;
     if (typeof saved.wpm === "number") setWpm(saved.wpm);
@@ -84,6 +92,62 @@ export default function Teleprompter() {
     pendingRestoreOffsetRef.current = typeof saved.offsetPx === "number" ? Math.max(0, saved.offsetPx) : 0;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ---- 稿件库：当前稿自动保存（防丢），列表持久化 ----
+  useEffect(() => {
+    if (!currentScriptId || !scriptText.trim()) return;
+    const id = setTimeout(() => {
+      setLibrary((list) => {
+        const idx = list.findIndex((s) => s.id === currentScriptId);
+        const entry: LibraryScript = {
+          id: currentScriptId,
+          title: idx >= 0 && list[idx].title !== "未命名稿件" ? list[idx].title : titleFromText(scriptText),
+          text: scriptText,
+          updatedAt: Date.now(),
+        };
+        const next = idx >= 0 ? list.map((s, i) => (i === idx ? entry : s)) : [entry, ...list];
+        saveLibrary(next);
+        return next;
+      });
+    }, 800);
+    return () => clearTimeout(id);
+  }, [scriptText, currentScriptId]);
+
+  const switchScript = useCallback((s: LibraryScript) => {
+    setCurrentScriptId(s.id);
+    saveCurrentId(s.id);
+    setScriptText(s.text);
+    if (modeRef.current === "continuous") { scrollerRef.current?.setOffsetPx(0); lastOffsetRef.current = 0; }
+    else pagViewRef.current?.scrollTo({ top: 0 });
+  }, []);
+
+  const createScript = useCallback(() => {
+    const id = newScriptId();
+    setCurrentScriptId(id);
+    saveCurrentId(id);
+    setScriptText("");
+    setInputOpen(true);
+  }, []);
+
+  const renameScript = useCallback((s: LibraryScript) => {
+    const name = window.prompt("稿件名", s.title);
+    if (!name?.trim()) return;
+    setLibrary((list) => {
+      const next = list.map((x) => (x.id === s.id ? { ...x, title: name.trim() } : x));
+      saveLibrary(next);
+      return next;
+    });
+  }, []);
+
+  const deleteScript = useCallback((s: LibraryScript) => {
+    if (!window.confirm(`删除稿件「${s.title}」？`)) return;
+    setLibrary((list) => {
+      const next = list.filter((x) => x.id !== s.id);
+      saveLibrary(next);
+      return next;
+    });
+    if (currentScriptId === s.id) { setCurrentScriptId(null); saveCurrentId(null); }
+  }, [currentScriptId]);
 
   // ---- Create the continuous-scroll engine, scoped to mode (T1.2/1.3).
   // Continuous: tp-text exists → create scroller + restore its offset on remount.
@@ -316,14 +380,18 @@ export default function Teleprompter() {
     else pagViewRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [mode]);
 
-  // ---- Keyboard: space play/pause, ↑↓ step, F fullscreen, R reset ----
+  // ---- Keyboard + 蓝牙翻页器/脚踏开关（本质是键盘 HID）----
+  // 空格/Enter 播放暂停 · PageDown/↓ 前进一步 · PageUp/↑ 后退一步
+  // → 速度+10 · ← 速度-10 · F 全屏 · R 回开头。常见翻页器发 PageUp/PageDown 或方向键。
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;
-      if (e.code === "Space") { e.preventDefault(); if (persistDataRef.current.scriptText.trim()) setPlaying((v) => !v); }
-      else if (e.key === "ArrowDown") handleStep(1);
-      else if (e.key === "ArrowUp") handleStep(-1);
+      if (e.code === "Space" || e.key === "Enter") { e.preventDefault(); if (persistDataRef.current.scriptText.trim()) setPlaying((v) => !v); }
+      else if (e.key === "ArrowDown" || e.key === "PageDown") { e.preventDefault(); handleStep(1); }
+      else if (e.key === "ArrowUp" || e.key === "PageUp") { e.preventDefault(); handleStep(-1); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); setWpm((v) => Math.min(320, v + 10)); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); setWpm((v) => Math.max(20, v - 10)); }
       else if (e.key === "f" || e.key === "F") void toggleFullscreen();
       else if (e.key === "r" || e.key === "R") handleReset();
     };
@@ -599,6 +667,26 @@ export default function Teleprompter() {
         {/* Script editor overlay */}
         {inputOpen && (
           <div className="mt-2 rounded-xl border border-white/15 bg-black/80 p-3">
+            {/* 本地稿件库 */}
+            <div className="mb-2 flex flex-wrap items-center gap-1.5">
+              <span className="text-xs text-white/60">稿件库</span>
+              {library.map((s) => (
+                <span key={s.id} className={`flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${s.id === currentScriptId ? "border-neon-cyan bg-neon-cyan/20" : "border-white/20"}`}>
+                  <button type="button" onClick={() => switchScript(s)} className="max-w-28 truncate">{s.title}</button>
+                  <button type="button" onClick={() => renameScript(s)} aria-label={`重命名 ${s.title}`} className="text-white/50 hover:text-white">✎</button>
+                  <button type="button" onClick={() => deleteScript(s)} aria-label={`删除 ${s.title}`} className="text-white/50 hover:text-neon-pink">✕</button>
+                </span>
+              ))}
+              <button type="button" onClick={createScript} className="rounded-full border border-dashed border-white/30 px-2 py-0.5 text-xs hover:border-neon-cyan">
+                ＋ 新稿件
+              </button>
+              {!currentScriptId && scriptText.trim() && (
+                <button type="button" onClick={() => { const id = newScriptId(); setCurrentScriptId(id); saveCurrentId(id); }}
+                  className="rounded-full border border-white/30 px-2 py-0.5 text-xs hover:border-neon-cyan">
+                  存入稿件库
+                </button>
+              )}
+            </div>
             <ScriptInput value={scriptText} onChange={(t) => setScriptText(t)} onCommit={commitScript} />
           </div>
         )}
