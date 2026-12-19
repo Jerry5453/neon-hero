@@ -120,3 +120,42 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .tp-text { will-change: auto; }
 }
+/* ---------- v2 visual upgrade ---------- */
+/* Focus band: fade text away from the reading line (mask, GPU-cheap). */
+.tp-viewport--focus {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.35) 22%, #000 38%, #000 62%, rgba(0,0,0,.35) 78%, transparent 100%);
+          mask-image: linear-gradient(to bottom, transparent 0%, rgba(0,0,0,.35) 22%, #000 38%, #000 62%, rgba(0,0,0,.35) 78%, transparent 100%);
+}
+/* Neon guide line with glow + center notch. */
+.tp-guide {
+  height: 2px;
+  background: linear-gradient(90deg, transparent, rgba(0,240,255,.0) 8%, rgba(0,240,255,.85) 50%, rgba(255,0,110,.85) 92%, transparent);
+  box-shadow: 0 0 12px rgba(0,240,255,.55), 0 0 26px rgba(255,0,110,.35);
+}
+.tp-bg-white .tp-guide { box-shadow: none; opacity: .55; }
+/* Reading progress bar (top hairline). */
+.tp-progress { position: fixed; top: 0; left: 0; height: 3px; z-index: 60;
+  background: linear-gradient(90deg, #00f0ff, #ff006e);
+  box-shadow: 0 0 10px rgba(0,240,255,.7); transition: width .25s linear; }
+/* Gradient brand title. */
+.tp-brand { background: linear-gradient(90deg,#00f0ff,#ff006e);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+/* Glass dock + entrance. */
+.tp-dock { animation: tp-rise .45s cubic-bezier(.2,.9,.25,1) both; }
+@keyframes tp-rise { from { opacity:0; transform: translateY(14px);} to { opacity:1; transform:none;} }
+@media (prefers-reduced-motion: reduce) { .tp-dock { animation: none; } .tp-progress { transition: none; } }
+/* Chunky touch-friendly range sliders. */
+input[type="range"] { -webkit-appearance: none; appearance: none; height: 28px; background: transparent; }
+input[type="range"]::-webkit-slider-runnable-track { height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(0,240,255,.55), rgba(255,0,110,.55)); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 26px; height: 26px; margin-top: -10px;
+  border-radius: 50%; background: #fff; border: 2px solid #00f0ff; box-shadow: 0 0 10px rgba(0,240,255,.8); }
+input[type="range"]::-moz-range-track { height: 6px; border-radius: 3px;
+  background: linear-gradient(90deg, rgba(0,240,255,.55), rgba(255,0,110,.55)); }
+input[type="range"]::-moz-range-thumb { width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; border: 2px solid #00f0ff; box-shadow: 0 0 10px rgba(0,240,255,.8); }
+/* Keyboard focus visibility. */
+button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 2px solid #00f0ff; outline-offset: 2px; }
+/* Panel never eats the reading area on small screens. */
+.tp-panel-scroll { max-height: 46dvh; overflow-y: auto; overscroll-behavior: contain; }

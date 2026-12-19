@@ -28,6 +28,8 @@ export interface Scroller {
   /** Jump up/down by one script line. dir: -1 = previous, +1 = next. Clamped to [0, max]. */
   step(dir: -1 | 1): number;
   getOffsetPx(): number;
+  /** 0..1 progress through the script. */
+  getProgress(): number;
   setOffsetPx(px: number): void;
   updateParams(p: ScrollerParams): void;
   dispose(): void;
@@ -39,6 +41,8 @@ export function createScroller(el: HTMLElement, initial: ScrollerParams, opts?: 
   let playing = false;
   let rafId: number | null = null;
   let lastT = 0;
+  let frame = 0;
+  let speedScale = 0; // eases 0→1 on play so text doesn't jerk
 
   const applyTransform = () => {
     el.style.transform = `translateY(${-offset}px)`;
@@ -83,13 +87,14 @@ export function createScroller(el: HTMLElement, initial: ScrollerParams, opts?: 
 
   function tick(t: number): void {
     if (!playing) return;
-    // Re-measure each frame so the auto-pause boundary stays correct even when
-    // geometry changed while paused/hidden (RO events may be deferred offscreen).
-    recompute();
+    // Geometry is RO-tracked; re-measuring every frame forces layout reads.
+    // Every 30 frames is plenty to catch deferred RO events.
+    if (++frame % 30 === 0) recompute();
     // Clamp dt so a backgrounded tab doesn't jump forward on resume.
     const dt = Math.min(64, t - lastT);
     lastT = t;
-    offset += (pxPerSecond() / 1000) * dt;
+    speedScale = Math.min(1, speedScale + dt / 600); // ~0.6s ease-in
+    offset += (pxPerSecond() * speedScale / 1000) * dt;
 
     if (offset >= maxOffset) {
       // Reached the end of the script: clamp and auto-pause.
@@ -119,6 +124,7 @@ export function createScroller(el: HTMLElement, initial: ScrollerParams, opts?: 
         applyTransform();
       }
       playing = true;
+      speedScale = 0;
       lastT = performance.now();
       rafId = requestAnimationFrame(tick);
     },
@@ -140,6 +146,7 @@ export function createScroller(el: HTMLElement, initial: ScrollerParams, opts?: 
       return Math.round(offset);
     },
     getOffsetPx: () => Math.round(offset),
+    getProgress: () => (maxOffset > 0 ? Math.min(1, offset / maxOffset) : 0),
     setOffsetPx(px) {
       offset = clampOffset(px);
       applyTransform();

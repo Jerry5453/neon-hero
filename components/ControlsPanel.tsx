@@ -18,6 +18,8 @@ interface ControlsPanelProps {
   setMode: (m: Mode) => void;
   onStep: (dir: -1 | 1) => void;
   onReset: () => void;
+  focusBand: boolean;
+  setFocusBand: (b: boolean) => void;
 }
 
 const BG_OPTIONS: Array<{ v: Bg; label: string }> = [
@@ -29,14 +31,14 @@ const BG_OPTIONS: Array<{ v: Bg; label: string }> = [
 export default function ControlsPanel(props: ControlsPanelProps) {
   const {
     playing, onTogglePlay, wpm, setWpm, fontSizePx, setFontSizePx,
-    mirror, setMirror, bg, setBg, mode, setMode, onStep, onReset,
+    mirror, setMirror, bg, setBg, mode, setMode, onStep, onReset, focusBand, setFocusBand,
   } = props;
 
   // Auto-play scroll only exists in continuous mode; paging scrolls by hand.
   const isPaging = mode === "paging";
 
   return (
-    <div className="space-y-3 rounded-xl border border-white/15 bg-black/70 p-3 backdrop-blur">
+    <div className="tp-dock tp-panel-scroll space-y-3 rounded-2xl border border-white/15 bg-black/70 p-3 shadow-[0_0_40px_rgba(0,240,255,0.12)] backdrop-blur-xl">
       {/* Transport row: step-back / play-pause / step-forward / reset */}
       <div className="flex items-center justify-center gap-2">
         <button type="button" onClick={() => onStep(-1)} aria-label="回退一行" className="btn-ctl inline-flex min-h-11 min-w-11 items-center justify-center">⏮</button>
@@ -97,6 +99,26 @@ export default function ControlsPanel(props: ControlsPanelProps) {
             {label}
           </button>
         ))}
+      </div>
+
+      {/* One-tap presets: bg + font size combos for common setups. */}
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs text-white/70">预设</span>
+        {([
+          ["演播室", "black", 36],
+          ["霓虹秀", "neon", 40],
+          ["白天白底", "white", 32],
+          ["大字远读", "black", 56],
+        ] as Array<[string, Bg, number]>).map(([label, b, fs]) => (
+          <button key={label} type="button" onClick={() => { setBg(b); setFontSizePx(fs); }}
+            className="rounded-full border border-white/20 px-2.5 py-1 text-xs hover:border-neon-pink">
+            {label}
+          </button>
+        ))}
+        <button type="button" onClick={() => setFocusBand(!focusBand)} aria-pressed={focusBand}
+          className={`rounded-full border px-2.5 py-1 text-xs ${focusBand ? "border-neon-cyan bg-neon-cyan/20" : "border-white/20 hover:border-white/40"}`}>
+          焦点带{focusBand ? "开" : "关"}
+        </button>
       </div>
     </div>
   );

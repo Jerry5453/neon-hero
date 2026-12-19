@@ -14,6 +14,8 @@ export default function Teleprompter() {
   const [bg, setBg] = useState<Bg>("black");
   const [mode, setMode] = useState<Mode>("continuous");
   const [playing, setPlaying] = useState(false);
+  const [focusBand, setFocusBand] = useState(true);
+  const [progress, setProgress] = useState(0); // 0..1, polled 4Hz (no re-render per frame)
 
   // 全屏/沉浸阅读：原生 Fullscreen API 可用时走原生（Android/桌面），
   // 不可用（iOS Safari）降级为隐藏顶栏+控制面板的沉浸式布局。
@@ -182,15 +184,27 @@ export default function Teleprompter() {
     const onHide = () => persist();
     window.addEventListener("pagehide", onHide);
     window.addEventListener("beforeunload", onHide);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") persist();
-    });
+    const onVis = () => { if (document.visibilityState === "hidden") persist(); };
+    document.addEventListener("visibilitychange", onVis);
 
     return () => {
       clearInterval(id);
       window.removeEventListener("pagehide", onHide);
       window.removeEventListener("beforeunload", onHide);
+      document.removeEventListener("visibilitychange", onVis);
     };
+  }, []);
+
+  // ---- Progress poll (4 Hz is plenty for a hairline bar + ETA) ----
+  useEffect(() => {
+    const id = setInterval(() => {
+      if (modeRef.current === "continuous") setProgress(scrollerRef.current?.getProgress() ?? 0);
+      else {
+        const v = pagViewRef.current;
+        setProgress(v && v.scrollHeight > v.clientHeight ? v.scrollTop / (v.scrollHeight - v.clientHeight) : 0);
+      }
+    }, 250);
+    return () => clearInterval(id);
   }, []);
 
   // ---- Transport helpers ----
@@ -203,6 +217,22 @@ export default function Teleprompter() {
     if (mode === "continuous") scrollerRef.current?.setOffsetPx(0);
     else pagViewRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [mode]);
+
+  // ---- Keyboard: space play/pause, ↑↓ step, F fullscreen, R reset ----
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && (t.tagName === "TEXTAREA" || t.tagName === "INPUT")) return;
+      if (e.code === "Space") { e.preventDefault(); if (persistDataRef.current.scriptText.trim()) setPlaying((v) => !v); }
+      else if (e.key === "ArrowDown") handleStep(1);
+      else if (e.key === "ArrowUp") handleStep(-1);
+      else if (e.key === "f" || e.key === "F") void toggleFullscreen();
+      else if (e.key === "r" || e.key === "R") handleReset();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 「✓ 加载到提词器」：收起编辑浮层，稿件正式上屏（回到稿首）。
   const commitScript = useCallback(() => {
@@ -366,14 +396,21 @@ export default function Teleprompter() {
 
   // ---- Render ----
   const isWhiteBg = bg === "white";
-  const headerBtn = `rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`;
+  const headerBtn = `whitespace-nowrap rounded-md border px-3 py-1.5 text-xs hover:border-neon-cyan ${isWhiteBg ? "border-black/20 bg-white/60" : "border-white/20 bg-black/40"}`;
+
+  const charCount = scriptText.replace(/\s/g, "").length;
+  const etaMin = charCount > 0 ? charCount / Math.max(1, wpm) : 0;
+  const etaLabel = etaMin >= 1 ? `${etaMin.toFixed(1)} 分钟` : `${Math.round(etaMin * 60)} 秒`;
 
   return (
     <div className={`tp-root tp-bg-${bg}`}>
+      <div className="tp-progress" style={{ width: `${Math.round(progress * 100)}%` }} aria-hidden />
       {/* Top bar — hidden while reading in fullscreen/immersive mode. */}
       {!immersive && (
         <header className="flex items-center justify-between px-4 pt-[env(safe-area-inset-top)] pb-2">
-          <span className={`font-orbitron text-xs tracking-widest ${isWhiteBg ? "text-black/70" : "text-white/70"}`}>NEON HORIZON · 口播提词器</span>
+          <span className="font-orbitron text-xs font-bold tracking-widest"><span className="tp-brand">NEON HORIZON</span><span className={isWhiteBg ? "text-black/60" : "text-white/60"}> · 口播提词器</span>
+            {charCount > 0 && <span className={`ml-2 font-normal tracking-normal ${isWhiteBg ? "text-black/50" : "text-white/50"}`}>{charCount} 字 · 约 {etaLabel} · {Math.round(progress * 100)}%</span>}
+          </span>
           <div className="flex items-center gap-2">
             <button type="button" onClick={() => void toggleFullscreen()} aria-label="全屏显示" title="全屏显示文稿" className={headerBtn}>
               ⛶ 全屏
@@ -415,7 +452,7 @@ export default function Teleprompter() {
         onPointerCancel={onPointerCancel}
         onPointerLeave={onPointerLeave}
         onContextMenu={(e) => e.preventDefault()}
-        className={`tp-viewport ${mode === "paging" ? "tp-viewport--paging" : ""} ${mirror ? "tp-mirror" : ""}`}
+        className={`tp-viewport ${focusBand ? "tp-viewport--focus" : ""} ${mode === "paging" ? "tp-viewport--paging" : ""} ${mirror ? "tp-mirror" : ""}`}
       >
         {/* Continuous mode: GPU-composited text column (engine moves it). */}
         {mode === "continuous" && (
@@ -453,6 +490,7 @@ export default function Teleprompter() {
             mode={mode} setMode={setMode}
             onStep={handleStep}
             onReset={handleReset}
+            focusBand={focusBand} setFocusBand={setFocusBand}
           />
         )}
 
