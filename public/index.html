@@ -137,11 +137,11 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
 #viewport.paging::-webkit-scrollbar{display:none}
 #footer{grid-row:2;position:relative;inset:auto;min-width:0;margin:12px var(--x) 0;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px;pointer-events:none}
 #footer>*{pointer-events:auto}
-.tp-text,#pageText{width:min(100%,1376px);margin-inline:auto;padding-inline:calc(var(--x) + 40px);padding-block:var(--before,0px) var(--after,0px);font-weight:600;line-height:1.5;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere}
-#guide{position:absolute;inset:var(--eye,35dvh) 0 auto;width:min(1344px,100% - 2 * var(--x));margin-inline:auto;height:4px;border-inline:28px solid var(--selected);transform:translateY(-50%);pointer-events:none}
+.tp-text,#pageText{width:100%;margin-inline:auto;padding-inline:4vw;padding-block:var(--before,0px) var(--after,0px);font-weight:600;line-height:1.5;text-align:center;white-space:pre-wrap;overflow-wrap:anywhere}
+#guide{position:absolute;inset:var(--eye,35dvh) 0 auto;width:calc(100% - 8vw);margin-inline:auto;height:4px;border-inline:28px solid var(--selected);transform:translateY(-50%);pointer-events:none}
 #viewport:not(.paging){clip-path:inset(0 0 var(--trim,0px) 0)}
 #viewport.focus{--mask:linear-gradient(to bottom,transparent 0,#000 var(--before),#000 calc(var(--eye) + var(--half)),rgba(0,0,0,.55) calc(100% - 2 * var(--half)),transparent 100%);-webkit-mask-image:var(--mask);mask-image:var(--mask)}
-@media(max-width:700px){.tp-text,#pageText{width:100%;padding-inline:calc(var(--x) + 12px)}
+@media(max-width:700px){.tp-text,#pageText{width:100%;padding-inline:calc(var(--x) + 12px);text-align:start}
 #guide{width:calc(100% - 2 * (var(--x) - 8px));height:4px;border-inline-width:16px}
 }
 </style>
@@ -172,7 +172,7 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
   <div class="row"><span class="lab">预设</span><button class="chip pill" data-preset="black,36"> 演播室 </button><button class="chip pill" data-preset="neon,40"> 深空大字 </button><button class="chip pill" data-preset="white,32"> 白天白底 </button><button class="chip pill" data-preset="black,56"> 大字远读 </button><button class="chip pill" id="autoFont" type="button"> 自动字号 </button></div>
   <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
   </details></div>
-  <label class="slider" title="字号（px）"><span class="top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M2 18L6 8 10 18 M3.5 15H8.5 M11 18L16.5 4 22 18 M13 13H20 "/></svg><output id="fontOut" for="fontSize">32</output></span><input type="range" id="fontSize" aria-label="字号（px）" min="18" max="72" step="2" value="32"></label></div>
+  <label class="slider" title="字号（px）"><span class="top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M2 18L6 8 10 18 M3.5 15H8.5 M11 18L16.5 4 22 18 M13 13H20 "/></svg><output id="fontOut" for="fontSize">32</output></span><input type="range" id="fontSize" aria-label="字号（px）" min="18" max="110" step="2" value="32"></label></div>
   <button id="expandDock" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg> 展开控制面板 </button>
   </footer></div>
 <script>
@@ -200,7 +200,7 @@ function loadState(){
     const out={};
     if(typeof v.offsetPx==="number"&&isFinite(v.offsetPx)&&v.offsetPx>=0)out.offsetPx=v.offsetPx;
     if(typeof v.wpm==="number"&&v.wpm>0)out.wpm=clamp(v.wpm,20,320);
-    if(typeof v.fontSizePx==="number"&&v.fontSizePx>0)out.fontSizePx=clamp(v.fontSizePx,18,72);
+    if(typeof v.fontSizePx==="number"&&v.fontSizePx>0)out.fontSizePx=clamp(v.fontSizePx,18,110);
     if(typeof v.mirror==="boolean")out.mirror=v.mirror;
     if(v.bg==="black"||v.bg==="white"||v.bg==="neon")out.bg=v.bg;
     if(v.mode==="continuous"||v.mode==="paging")out.mode=v.mode;
@@ -780,7 +780,7 @@ function layoutReader(){
   const padding=parseFloat(getComputedStyle(text).paddingLeft);
   const w=text.clientWidth-2*padding;
   const mobile=smallScreen.matches;
-  const auto=mobile?clamp(2*Math.floor((w-2)/26),18,28):clamp(2*Math.floor((w-2)/52),28,52);
+  const auto=mobile?clamp(2*Math.floor((w-2)/26),18,28):clamp(2*Math.floor(Math.min((w-2)/15,h/4.2)/2),28,110);
   const size=manual[fontSlot()]??auto;
   S.fontSizePx=size;
   els.fontSize.value=size;els.fontOut.textContent=size;paintRange(els.fontSize);
@@ -799,7 +799,7 @@ function layoutReader(){
   syncProgress();
 }
 function setFontSize(v){
-  manual[fontSlot()]=clamp(2*Math.round(v/2),18,72);
+  manual[fontSlot()]=clamp(2*Math.round(v/2),18,110);
   layoutReader();
 }
 $("autoFont").onclick=()=>{delete manual[fontSlot()];layoutReader()};
@@ -857,10 +857,10 @@ els.fileInput.onchange=e=>{
   if(saved?.manualFonts){
     for(const key of ["mobile","desktop"]){
       const n=saved.manualFonts[key];
-      if(Number.isFinite(n))manual[key]=clamp(2*Math.round(n/2),18,72);
+      if(Number.isFinite(n))manual[key]=clamp(2*Math.round(n/2),18,110);
     }
   }else if(saved?.fontSizePx&&![32,36].includes(saved.fontSizePx)){
-    manual.desktop=clamp(2*Math.round(saved.fontSizePx/2),18,72);
+    manual.desktop=clamp(2*Math.round(saved.fontSizePx/2),18,110);
   }
   els.scriptInput.value=S.scriptText;
   renderSettings();renderText();renderLibrary();renderChrome();
