@@ -14,22 +14,7 @@
 <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 <link rel="icon" type="image/png" sizes="512x512" href="icon-512.png">
 <script>
-/* 崩溃自愈：部署后旧 SW 缓存新旧文件混杂时，清 SW+缓存重载一次（60 秒只试一次）。
-   稿件在 localStorage，不受影响。 */
-(function(){function rec(){try{var last=+sessionStorage.getItem("neon-recover-at")||0;
-if(Date.now()-last<60000)return;sessionStorage.setItem("neon-recover-at",String(Date.now()));}catch(e){return;}
-var done=function(){var u=new URL(location.href);u.searchParams.set("v",String(Date.now()));location.replace(u.toString());};
-var jobs=[];try{
-if("serviceWorker"in navigator)jobs.push(navigator.serviceWorker.getRegistrations().then(function(rs){
-return Promise.all(rs.map(function(r){return r.unregister().catch(function(){return false;});}));}));
-if("caches"in window)jobs.push(caches.keys().then(function(ks){
-return Promise.all(ks.map(function(k){return caches.delete(k).catch(function(){return false;});}));}));
-}catch(e){}Promise.all(jobs).then(done,done);setTimeout(done,3000);}
-window.addEventListener("error",function(e){var t=e.target;
-if(t&&(t.tagName==="SCRIPT"||t.tagName==="LINK"))rec();},true);
-window.addEventListener("unhandledrejection",function(e){
-var m=String((e.reason&&e.reason.message)||e.reason||"");
-if(/ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module/i.test(m))rec();});})();
+// 单文件站不需要跨应用清除缓存。
 </script>
 <style>
 :root{color-scheme:dark;--bg:#101012;--label:#f5f5f7;--label2:#b0b0b8;--label3:#96969f;--panel:#1c1c1e;--glass:rgba(32,32,35,.94);--edge:rgba(255,255,255,.12);--fill:rgba(255,255,255,.15);--fill2:rgba(255,255,255,.06);--blue:#0a84ff;--selected:#72baff;--tint:rgba(10,132,255,.14);--error:#ff6961;--gap:8px;--r:8px;--hit:44px;--ease:180ms cubic-bezier(.2,0,0,1);--x:max( 12px,env(safe-area-inset-left),env(safe-area-inset-right) );--t:env(safe-area-inset-top,0px);--b:calc(12px + env(safe-area-inset-bottom,0px))}
@@ -144,6 +129,29 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
 @media(max-width:700px){.tp-text,#pageText{width:100%;padding-inline:calc(var(--x) + 12px);text-align:start}
 #guide{width:calc(100% - 2 * (var(--x) - 8px));height:4px;border-inline-width:16px}
 }
+
+#voiceStatus{
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+  min-width:0;
+  width:100%
+}
+#vDebug{
+  position:fixed;
+  z-index:8;
+  top:calc(var(--t) + 55px);
+  left:var(--x);
+  max-width:92vw;
+  max-height:40dvh;
+  overflow:hidden;
+  color:#fff;
+  background:#15151aea;
+  font:11px/1.4 monospace;
+  pointer-events:none;
+  white-space:pre-wrap;
+  padding:6px
+}
 </style>
 </head>
 <body>
@@ -152,7 +160,7 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
   <button id="exitFs" aria-label="退出全屏" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M4 9H9V4 M15 4V9H20 M20 15H15V20 M9 20V15H4 "/></svg> 退出全屏 </button>
   <p id="fsHint" hidden> 若浏览器栏仍可见，可添加到主屏幕后从桌面打开。 </p>
   <div id="viewport" class="focus"><div id="guide" aria-hidden="true"></div><div id="contText" class="tp-text"></div><div id="pageText" hidden></div></div>
-  <footer id="footer">
+<pre id="vDebug" hidden></pre><footer id="footer">
   <div id="editor" hidden>
   <div id="libRow"><span class="lab">稿件库</span><span id="libList"></span><button class="chip pill" id="newScript"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V19M5 12H19"/></svg> 新稿件 </button><button class="chip pill" id="saveToLib" hidden> 存入稿件库 </button></div>
   <label for="scriptInput"> 粘贴或上传口播稿（.txt / .docx） </label>
@@ -170,7 +178,7 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
   <div class="row"><span class="lab">镜像</span><button class="switch" id="mirrorBtn" aria-pressed="false" aria-label="镜像"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M12 3V21 M9 6L3 18H9Z M15 6L21 18H15Z "/></svg></button><span id="mirrorLab" class="swLab">关闭</span></div>
   <div class="row"><span class="lab">焦点带</span><button class="switch" id="focusBtn" aria-pressed="true" aria-label="焦点带"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6H18M3 12H21M6 18H18"/></svg></button><span id="focusLab" class="swLab">开</span></div>
   <div class="row"><span class="lab">预设</span><button class="chip pill" data-preset="black,36"> 演播室 </button><button class="chip pill" data-preset="neon,40"> 深空大字 </button><button class="chip pill" data-preset="white,32"> 白天白底 </button><button class="chip pill" data-preset="black,56"> 大字远读 </button><button class="chip pill" id="autoFont" type="button"> 自动字号 </button></div>
-  <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
+<button id="vToggle" class="chip">语音诊断 V4</button>  <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
   </details></div>
   <label class="slider" title="字号（px）"><span class="top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M2 18L6 8 10 18 M3.5 15H8.5 M11 18L16.5 4 22 18 M13 13H20 "/></svg><output id="fontOut" for="fontSize">32</output></span><input type="range" id="fontSize" aria-label="字号（px）" min="18" max="110" step="2" value="32"></label></div>
   <button id="expandDock" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg> 展开控制面板 </button>
@@ -193,12 +201,26 @@ playing:false,focusBand:true,driveMode:"speed",immersive:false,fsNative:false,
 panelOpen:true,inputOpen:false,library:[],currentScriptId:null};
 const KEY="neon-teleprompter:v1",LIB_KEY="neon-teleprompter:library:v1",CUR_KEY="neon-teleprompter:library-current:v1";
 function lsGet(k){try{return localStorage.getItem(k)}catch(e){return null}}
-function lsSet(k,v){try{localStorage.setItem(k,v)}catch(e){}}
+
+function lsSet(k,v){
+  try{
+    localStorage.setItem(k,v);
+  }catch(e){
+    console.warn("本地保存失败",e.name);
+
+    els.fileErr.textContent=
+      "本地保存失败，请先复制稿件备份";
+
+    els.fileErr.hidden=false;
+  }
+}
+
 function loadState(){
   try{const v=JSON.parse(lsGet(KEY)||"null");
     if(!v||typeof v!=="object"||Array.isArray(v))return null;
     const out={};
     if(typeof v.offsetPx==="number"&&isFinite(v.offsetPx)&&v.offsetPx>=0)out.offsetPx=v.offsetPx;
+    if(Number.isFinite(v.charPos))out.charPos=v.charPos;
     if(typeof v.wpm==="number"&&v.wpm>0)out.wpm=clamp(v.wpm,20,320);
     if(typeof v.fontSizePx==="number"&&v.fontSizePx>0)out.fontSizePx=clamp(v.fontSizePx,18,110);
     if(typeof v.mirror==="boolean")out.mirror=v.mirror;
@@ -224,11 +246,21 @@ function titleFromText(t){const f=t.trim().split("\n")[0]?.trim()||"";return f?f
 const scroller=(()=>{
   let offset=0,playing=false,rafId=null,lastT=0,frame=0,speedScale=0,maxOffset=0;
   const el=els.contText;
-  const apply=()=>{el.style.transform="translateY("+(-offset)+"px)"};
+
+  const apply=()=>{
+    if(
+      S.driveMode==="speed" &&
+      S.mode==="continuous" &&
+      limit
+    ){
+      display=charAt(offset);
+    }
+
+    el.style.transform="translateY("+(-offset)+"px)";
+  };
   const computeMax=()=>Math.max(0,el.scrollHeight-els.viewport.clientHeight);
   function recompute(){maxOffset=computeMax();if(offset>maxOffset){offset=maxOffset;apply()}}
-  const ro=new ResizeObserver(recompute);ro.observe(el);
-  if(document.fonts)document.fonts.ready.then(recompute).catch(()=>{});
+
   function tick(t){
     if(!playing)return;
     if(++frame%30===0)recompute();
@@ -245,53 +277,286 @@ const scroller=(()=>{
     pause(){const was=playing;playing=false;if(rafId!=null){cancelAnimationFrame(rafId);rafId=null}return was},
     isPlaying:()=>playing,
     step(dir){recompute();offset=clamp(offset+dir*S.fontSizePx*1.5,0,maxOffset);apply();return Math.round(offset)},
-    getOffsetPx:()=>Math.round(offset),
-    getMaxOffsetPx(){recompute();return Math.round(maxOffset)},
+
+    getOffsetPx:()=>offset,
+    getMaxOffsetPx:()=>maxOffset,
     getProgress:()=>maxOffset>0?Math.min(1,offset/maxOffset):0,
-    setOffsetPx(px){recompute();offset=clamp(px,0,maxOffset);apply()},
+    setOffsetPx(px){offset=clamp(px,0,maxOffset);apply()},
     recompute
   };
 })();
 
-/* ---------- 语音跟随：归一化+字符级模糊匹配（零分配热路径） ---------- */
-const STRIP=/[\s，。！？、；：「」『』（）()《》〈〉“”‘’"'.,!?;:~～·…—\-_=+*#\/\\|@#$%^&<>`]/g;
-const normalize=s=>s.replace(STRIP,"").toLowerCase();
-/* 锚定匹配：起点只在确认位置 -3~+2 内，禁止全文搜索、禁止回退 */
-function editDist(a,b){
-  const m=a.length,n=b.length;let prev=[],cur=[];
-  for(let j=0;j<=n;j++)prev[j]=j;
-  for(let i=1;i<=m;i++){cur[0]=i;
-    for(let j=1;j<=n;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+
+// V4：逻辑位置按归一化码点计。
+// DOM Range 使用原文 UTF-16 偏移。
+
+const normalize=s=>Array.from(
+  s.normalize("NFKC")
+   .toLowerCase()
+   .replace(/[^\p{L}\p{N}]/gu,"")
+);
+
+let book=[];
+let raw=[];
+let source=null;
+let rows=new Map();
+let display=0;
+let limit=0;
+
+// 原稿发生变化时，旧识别结果必须失效。
+function rebuild(){
+  if(source===S.scriptText)return;
+
+  if(S.playing)setPlaying(false);
+
+  source=S.scriptText;
+  book=[];
+  raw=[];
+  rows.clear();
+
+  let i=0;
+
+  for(const ch of source){
+    for(const x of normalize(ch)){
+      book.push(x);
+      raw.push(i);
+    }
+
+    i+=ch.length;
+  }
+
+  display=0;
+  els.viewport.scrollTop=0;
+  scroller.setOffsetPx(0);
+  voiceReanchor();
+}
+
+// 通过 DOM Range 延迟测量指定字符所在行。
+// 每次布局变化后清空缓存。
+function row(i){
+  if(i>=book.length)return limit;
+
+  if(rows.has(i))return rows.get(i);
+
+  const text=S.mode==="paging"
+    ?els.pageText
+    :els.contText;
+
+  const r=document.createRange();
+  const k=raw[i];
+
+  r.setStart(text.firstChild,k);
+
+  r.setEnd(
+    text.firstChild,
+    k+(source.codePointAt(k)>65535?2:1)
+  );
+
+  const rect=r.getBoundingClientRect();
+  const lh=S.fontSizePx*1.5;
+
+  const top=
+    text.getBoundingClientRect().top+
+    parseFloat(
+      els.viewport.style.getPropertyValue("--before")
+    );
+
+  const y=rect.height
+    ?Math.round(
+       (rect.top+rect.height/2-top-lh/2)/lh
+     )*lh
+    :limit*i/book.length;
+
+  const v=clamp(y,0,limit);
+
+  rows.set(i,v);
+
+  return v;
+}
+
+// 找到第一行位置大于或等于 y 的字符。
+function bound(y){
+  let l=0;
+  let h=book.length;
+
+  while(l<h){
+    const m=(l+h)>>1;
+
+    if(row(m)<y)l=m+1;
+    else h=m;
+  }
+
+  return l;
+}
+
+// 字符位置 -> 像素。
+// 同一行内连续插值，避免逐行跳动。
+function offsetAt(p){
+  if(!limit||p<=0||!book.length)return 0;
+
+  if(p>=book.length)return limit;
+
+  const y=row(Math.floor(p));
+  const a=bound(y);
+  const b=bound(y+0.5);
+
+  return y+
+    (row(b)-y)*
+    (p-a)/Math.max(1,b-a);
+}
+
+// 像素 -> 字符位置。
+// 用于拖动、步进、定速、翻页和恢复阅读位置。
+function charAt(y){
+  if(y<=0||!limit||!book.length)return 0;
+
+  const b=bound(y);
+
+  if(!b)return 0;
+
+  const z=row(b-1);
+  const a=bound(z);
+
+  return a+
+    (b-a)*clamp(
+      (y-z)/Math.max(0.5,row(b)-z),
+      0,
+      1
+    );
+}
+
+const exact=(a,i)=>
+  a.every((ch,k)=>book[i+k]===ch);
+
+// 同一次动态规划计算多个候选终点的编辑距离。
+function editDist(a,start,n){
+  let prev=Array.from(
+    {length:n+1},
+    (_,j)=>j
+  );
+
+  let cur=[];
+
+  for(let i=1;i<=a.length;i++){
+    cur[0]=i;
+
+    for(let j=1;j<=n;j++){
+      cur[j]=Math.min(
+        prev[j]+1,
+        cur[j-1]+1,
+        prev[j-1]+(
+          a[i-1]===book[start+j-1]?0:1
+        )
+      );
+    }
+
     [prev,cur]=[cur,prev];
   }
-  return prev[n];
+
+  return prev;
 }
-function matchChunk(scriptNorm,heard,pos){
-  const L=heard.length;if(!L||pos>=scriptNorm.length)return-1;
-  if(L<4)return scriptNorm.startsWith(heard,pos)?pos+L:-1;
-  let best=-1,bestScore=-Infinity;
-  for(let st=Math.max(0,pos-3);st<=Math.min(scriptNorm.length,pos+2);st++){
-    for(let e=Math.max(pos,st+L-2);e<=Math.min(scriptNorm.length,st+L+2,pos+L+2);e++){
-      const seg=scriptNorm.slice(st,e),d=editDist(seg,heard);
-      if(L<=5){if(d!==0||seg.length!==L)continue}
-      else if(d>Math.max(2,Math.floor(L/4))||1-d/Math.max(L,seg.length)<0.72)continue;
-      const score=-d*2-Math.abs(st-pos)*0.3-Math.abs(e-(pos+L))*0.05;
-      if(score>bestScore){bestScore=score;best=e}
+
+// 近距离优先匹配。
+function matchChunk(a,p){
+  const n=a.length;
+
+  if(exact(a,p))return p+n;
+
+  if(n<4)return -1;
+
+  let cost=Infinity;
+  let end=-1;
+
+  const d=n<6?0:Math.floor(n/4);
+
+  for(
+    let i=Math.max(0,p-3);
+    i<=Math.min(book.length-1,p+2);
+    i++
+  ){
+    const m=Math.min(n+d,book.length-i);
+    const dist=editDist(a,i,m);
+
+    for(let j=n-d;j<=m;j++){
+      if(i+j<=p||dist[j]>d)continue;
+
+      const c=
+        dist[j]*10+
+        Math.abs(i-p)+
+        0.25*Math.abs(j-n);
+
+      if(c<cost){
+        cost=c;
+        end=i+j;
+      }
     }
   }
-  return best>pos?best:-1;
+
+  return end;
 }
-function matchForward(scriptNorm,heard,pos){
-  let cur=pos;
-  for(let i=0;i<heard.length;){
-    const remain=heard.length-i;
-    const take=remain<=12?remain:(remain-12<6?Math.ceil(remain/2):12);
-    const e=matchChunk(scriptNorm,heard.slice(i,i+take),cur);i+=take;
-    if(e<0)break;
-    cur=e;
+
+// 允许分段匹配，返回消费长度。
+// 局部失败时允许有限范围内重新定位。
+// 禁止全文搜索。
+function matchForward(a,p){
+  let used=0;
+  let why="局部";
+
+  while(used<a.length&&p<book.length){
+    const n=Math.min(18,a.length-used);
+    const len=n===18?12:n;
+
+    const chunk=a.slice(used,used+len);
+
+    let e=matchChunk(chunk,p);
+
+    if(e<0){
+      const tail=chunk.slice(-8);
+
+      // 仅接受附近唯一的强证据。
+      if(tail.length>=6){
+        for(
+          let i=p;
+          i<=Math.min(
+            book.length-tail.length,
+            p+16+len-tail.length
+          );
+          i++
+        ){
+          if(!exact(tail,i))continue;
+
+          // 存在多个同样可信的候选，拒绝跳转。
+          if(e>=0){
+            e=-1;
+            break;
+          }
+
+          e=i+tail.length;
+        }
+      }
+
+      if(e<0){
+        return {
+          end:p,
+          used,
+          why:"失配"
+        };
+      }
+
+      why="重定位";
+    }
+
+    p=e;
+    used+=len;
   }
-  return cur>pos?cur:-1;
+
+  return {
+    end:p,
+    used,
+    why
+  };
 }
+
 /* 确认位置/临时预览/预测分离；预测提前 <1.2 字，静音不漂移 */
 class VoiceTracker{
   constructor(pos){this.reset(pos)}
@@ -321,121 +586,667 @@ class SmoothChase{
     return this.x;
   }
 }
-let voiceStop=null,voiceRaf=0,voiceReanchor=null;
-function setVoiceStatus(state,matched,heard,message){
-  const show=S.driveMode==="voice"||!!message;
-  els.voiceStatus.hidden=!show;
-  els.voiceStatus.textContent=state==="listening"
-    ?"聆听中 · 已定位 "+matched+" 字"+(heard?" ·「"+heard.slice(-12)+"」":"")
-    :(message||"启动中…");
+
+const V={
+  state:"idle",
+  c:0,
+  p:0,
+  pred:0,
+  goal:0,
+  gen:0,
+  frames:0,
+  msg:"",
+  heard:"",
+  trace:[]
+};
+
+const tracker=new VoiceTracker(0);
+
+let voiceRaf=null;
+let retry=null;
+let watch=null;
+let rec=null;
+
+const debug=$("vDebug");
+
+$("vToggle").onclick=()=>{
+  debug.hidden=!debug.hidden;
+  dump();
+};
+
+// 诊断面板仅保留内存日志，不写入稿件库。
+function dump(){
+  if(debug.hidden)return;
+
+  const f=x=>x.toFixed(1);
+
+  debug.textContent=[
+    "V4 "+V.state+
+      " "+S.driveMode+"/"+S.mode+
+      " play="+Number(S.playing)+
+      " gen="+V.gen+
+      " raf="+V.frames,
+
+    "C="+V.c+
+      " P="+V.p+
+      " 预测="+f(V.pred)+
+      " 显示="+f(display)+
+      " / "+book.length,
+
+    "目标="+f(V.goal)+
+      " 实际="+f(scroller.getOffsetPx())+
+      " 上限="+limit+" px",
+
+    ...V.trace.slice(-7)
+
+  ].join("\n");
 }
+
+function logVoice(s){
+  V.trace.push(
+    Math.round(performance.now())+
+    " g"+V.gen+" "+s
+  );
+
+  if(V.trace.length>40)V.trace.shift();
+
+  dump();
+}
+
+function setVoiceStatus(){
+  els.voiceStatus.hidden=S.driveMode!=="voice";
+
+  const title={
+    idle:"待机",
+    listening:"聆听中",
+    tracking:"跟随中",
+    paused:"已暂停",
+    degraded:"跟随中断"
+  };
+
+  const tail=
+    limit>0&&
+    scroller.getOffsetPx()>=limit-0.1;
+
+  const note=V.msg||(
+    !limit&&book.length
+      ?"无滚动空间，可放大字号"
+      :tail
+        ?"已到末行，可重置"
+        :V.heard.slice(-10)
+  );
+
+  els.voiceStatus.textContent=
+    title[V.state]+
+    " · "+V.c+" 字"+
+    (note?" · "+note:"");
+
+  dump();
+}
+
+function voiceReanchor(){
+  V.c=V.p=V.pred=clamp(
+    Math.round(display),
+    0,
+    book.length
+  );
+
+  tracker.reset(V.c);
+
+  V.msg="";
+  V.heard="";
+  V.goal=scroller.getOffsetPx();
+
+  V.state=S.driveMode==="voice"
+    ?"paused"
+    :"idle";
+
+  setVoiceStatus();
+}
+
+// 在 abort 前立即使旧代际失效。
+// 即使 abort 同步触发 onend，也不会重新启动。
+function release(){
+  ++V.gen;
+
+  clearTimeout(watch);
+  clearTimeout(retry);
+
+  const old=rec;
+
+  rec=null;
+
+  if(old){
+    try{
+      old.abort?old.abort():old.stop();
+    }catch(e){
+      logVoice("停止 "+e.name);
+    }
+  }
+}
+
 function stopVoice(){
-  if(voiceStop){voiceStop();voiceStop=null}
-  voiceReanchor=null;
-  if(voiceRaf){cancelAnimationFrame(voiceRaf);voiceRaf=0}
+  release();
+
+  if(voiceRaf!==null){
+    cancelAnimationFrame(voiceRaf);
+  }
+
+  voiceRaf=null;
+
+  tracker.reset(V.c);
+
+  V.p=V.pred=V.c;
+
+  V.state=S.driveMode==="voice"
+    ?"paused"
+    :"idle";
+
+  V.msg="";
+  V.heard="";
+
+  setVoiceStatus();
 }
-function startVoice(){
-  stopVoice();
-  let scriptRaw=S.scriptText,scriptNorm=normalize(scriptRaw);
-  if(!scriptNorm){
-    setDriveMode("speed");
-    setVoiceStatus("error",0,"","先放稿件，再开语音跟随");
-    return;
-  }
-  const Ctor=window.SpeechRecognition||window.webkitSpeechRecognition;
-  if(!Ctor){
-    setDriveMode("speed");
-    setVoiceStatus("error",0,"","此浏览器不支持语音识别（建议 Chrome / Edge / Safari）");
-    return;
-  }
-  let pos=Math.round(scroller.getProgress()*scriptNorm.length);
-  let preview=pos,lastFinalNorm="",firstAfterRestart=false;
-  const tracker=new VoiceTracker(pos);
-  const chase=new SmoothChase(scroller.getOffsetPx());
-  let stopped=false,gen=0,rec=null,restartTimer=null,netErrors=0,lastStatusAt=0,lastSyncAt=0;
-  setVoiceStatus("listening",pos,"");
-  const refreshScript=()=>{
-    if(S.scriptText!==scriptRaw){
-      scriptRaw=S.scriptText;scriptNorm=normalize(scriptRaw);
-      pos=Math.round(scroller.getProgress()*scriptNorm.length);
-      preview=pos;tracker.reset(pos);chase.x=scroller.getOffsetPx();lastFinalNorm="";
+
+function failVoice(reason){
+  setPlaying(false);
+
+  V.state="degraded";
+
+  V.msg=reason+"，可重试或选定速";
+
+  logVoice(reason);
+
+  setVoiceStatus();
+}
+
+// 只有严格增加的位置才能更新 EMA。
+function confirmVoice(p,kind){
+  if(p<=V.c)return;
+
+  V.c=p;
+
+  tracker.feed(p,performance.now());
+
+  V.state="tracking";
+  V.msg="";
+
+  logVoice(kind+" → "+p);
+}
+
+// 每个识别实例使用独立槽位账本。
+// base 只随 final 前进。
+// 稳定临时前缀从相同的 base 计算绝对位置，
+// 防止随后到达的 final 重复累计同一段文字。
+function resultReader(){
+  let slots=[];
+  let cut=0;
+  let base=V.c;
+  let pending=[];
+  let prev=[];
+  let memo=null;
+
+  function align(a){
+    // 长时间累计的临时结果可以复用已验证前缀。
+    if(
+      memo&&
+      a.length>=memo.n&&
+      memo.key.every((x,i)=>a[i]===x)
+    ){
+      const r=matchForward(
+        a.slice(memo.n),
+        memo.p
+      );
+
+      r.used+=memo.n;
+
+      return r;
     }
-  };
-  voiceReanchor=()=>{refreshScript();
-    pos=Math.round(scroller.getProgress()*scriptNorm.length);
-    preview=pos;tracker.reset(pos);chase.x=scroller.getOffsetPx();
-  };
-  const fail=msg=>{if(stopped)return;stopped=true;gen++;
-    setDriveMode("speed");setVoiceStatus("error",0,"",msg)};
-  const spawn=()=>{
-    const myGen=++gen;let nextFinal=0;
-    rec=new Ctor();
-    rec.lang="zh-CN";rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
-    const live=()=>!stopped&&myGen===gen;
-    rec.onresult=e=>{
-      if(!live())return;
-      netErrors=0;refreshScript();
-      let interimRaw="";
-      for(let i=0;i<e.results.length;i++){
-        const r=e.results[i];
-        if(r.isFinal){
-          if(i<nextFinal)continue;
-          nextFinal=i+1;
-          const norm=normalize(r[0].transcript);
-          if(firstAfterRestart&&norm&&norm===lastFinalNorm){firstAfterRestart=false;continue}
-          firstAfterRestart=false;
-          if(norm){
-            const end=matchForward(scriptNorm,norm,pos);
-            if(end>pos){pos=end;tracker.feed(end,performance.now())}
-            lastFinalNorm=norm;
-          }
-          preview=pos;
-        }else interimRaw+=r[0].transcript;
+
+    let hit=matchForward(a,base);
+
+    // 待处理文本可能完全错误。
+    // 允许新到的独立文本重新提供证据。
+    if(
+      !hit.used&&
+      pending.length&&
+      a.length>pending.length
+    ){
+      const fresh=matchForward(
+        a.slice(pending.length),
+        base
+      );
+
+      if(fresh.used){
+        fresh.used+=pending.length;
+        hit=fresh;
       }
-      const interimNorm=normalize(interimRaw);
-      if(interimNorm.length>=2){
-        const end=matchForward(scriptNorm,interimNorm,pos);
-        preview=end>pos?Math.min(pos+3,end):pos;
-      }else preview=pos;
-      const now=performance.now();
-      if(now-lastStatusAt>=500){lastStatusAt=now;
-        setVoiceStatus("listening",pos,interimRaw||lastFinalNorm)}
-    };
-    rec.onerror=e=>{
-      if(!live())return;
-      if(e.error==="not-allowed"||e.error==="service-not-allowed")fail("麦克风权限被拒绝，语音跟随已关闭");
-      else if(e.error==="network"&&++netErrors>=3)fail("语音识别服务连不上（Chrome 走谷歌服务），已降级回定速滚动");
-    };
-    rec.onend=()=>{
-      if(!live())return;
-      preview=pos;tracker.rate=0;tracker.hasMatch=false;firstAfterRestart=true;
-      restartTimer=setTimeout(()=>{if(!stopped)spawn()},250);
-    };
-    try{rec.start()}catch(e){fail("语音识别启动失败，已降级回定速滚动")}
-  };
-  spawn();
-  if(stopped)return;
-  voiceStop=()=>{
-    stopped=true;gen++;
-    if(restartTimer)clearTimeout(restartTimer);
-    try{if(rec)rec.stop()}catch(e){}
-  };
-  let lastT=performance.now();
-  const tick=()=>{
-    const now=performance.now(),dt=(now-lastT)/1000;lastT=now;
-    refreshScript();
-    if(scriptNorm.length>0){
-      const pxPerChar=scroller.getMaxOffsetPx()/scriptNorm.length;
-      const targetChar=Math.max(tracker.predict(now),Math.min(pos+3,preview));
-      const maxSpeed=Math.min(8*pxPerChar,1.5*1.5*S.fontSizePx);
-      const x=chase.step(dt,targetChar*pxPerChar,maxSpeed);
-      if(x>scroller.getOffsetPx()+0.05)scroller.setOffsetPx(x);
-      if(now-lastSyncAt>=100){lastSyncAt=now;syncProgress()}
     }
-    voiceRaf=requestAnimationFrame(tick);
+
+    return hit;
+  }
+
+  return e=>{
+    const rs=e.results;
+    const n=rs.length;
+    const ix=e.resultIndex;
+
+    let from=
+      Number.isInteger(ix)&&
+      ix>=0&&
+      ix<=Math.min(slots.length,n)
+        ?ix
+        :0;
+
+    if(n<cut){
+      throw Error("final 槽位缩短");
+    }
+
+    // 允许临时结果尾部被撤销。
+    slots.length=n;
+
+    for(let i=from;i<n;i++){
+      const r=rs[i];
+      const s=r?.[0]?.transcript;
+
+      if(typeof s!=="string"){
+        throw Error("结果结构异常");
+      }
+
+      if(i<cut){
+        if(!r.isFinal||slots[i].s!==s){
+          throw Error("final 槽位改写");
+        }
+      }else{
+        slots[i]={
+          s,
+          f:r.isFinal===true
+        };
+      }
+    }
+
+    let nf=0;
+    let why="";
+    let heard="";
+    let progress=false;
+
+    const before=V.c;
+
+    // 消费新增 final。
+    while(cut<n&&slots[cut].f){
+      const s=slots[cut++].s;
+
+      nf++;
+      heard=s;
+
+      const a=pending.concat(normalize(s));
+
+      const r=align(a);
+
+      base=r.end;
+      why=r.why;
+
+      // 保留有限长度的未匹配上下文。
+      pending=a.slice(r.used).slice(-16);
+
+      confirmVoice(base,"final");
+
+      prev=[];
+      memo=null;
+    }
+
+    const interim=slots.slice(cut);
+
+    if(interim.some(x=>x.f)){
+      throw Error("槽位顺序异常");
+    }
+
+    const tmp=interim.map(x=>x.s).join("");
+
+    const a=pending.concat(normalize(tmp));
+
+    // 计算连续两次临时结果的最长公共前缀。
+    let k=0;
+
+    while(
+      k<a.length&&
+      k<prev.length&&
+      a[k]===prev[k]
+    ){
+      k++;
+    }
+
+    // 两次观察均保留至少 5 字。
+    // 再留下一个容易改写的末字。
+    if(tmp&&k>=5){
+      const stable=a.slice(0,k-1);
+
+      const r=align(stable);
+
+      if(
+        r.used===stable.length&&
+        r.end>base
+      ){
+        confirmVoice(r.end,"稳定");
+
+        if(r.used>=24){
+          memo={
+            key:stable,
+            n:r.used,
+            p:r.end
+          };
+        }
+      }
+    }
+
+    // 未稳定的剩余临时文本仍只允许预览 3 字。
+    V.p=V.c;
+
+    if(tmp&&a.length>=2){
+      const r=align(a);
+
+      why=r.why;
+
+      if(r.used===a.length){
+        V.p=clamp(r.end,V.c,V.c+3);
+      }
+    }
+
+    prev=tmp?a:[];
+
+    V.heard=tmp||heard;
+
+    progress=V.c>before||V.p>V.c;
+
+    if(!progress&&why==="失配"){
+      V.state="listening";
+    }
+
+    V.msg=!progress&&why==="失配"
+      ?"未对齐，请从焦点行续读"
+      :"";
+
+    logVoice(
+      "i="+ix+"/"+n+
+      " F+"+nf+
+      " I="+interim.length+
+      " 共="+k+
+      " "+why
+    );
+
+    setVoiceStatus();
+
+    return !!(tmp||heard);
   };
-  voiceRaf=requestAnimationFrame(tick);
 }
+
+function startVoice(){
+  const Ctor=
+    window.SpeechRecognition||
+    window.webkitSpeechRecognition;
+
+  if(V.c===book.length&&V.c){
+    setPlaying(false);
+
+    V.msg="已读完，请重置";
+
+    setVoiceStatus();
+
+    return;
+  }
+
+  if(!book.length){
+    return failVoice("没有可读文字");
+  }
+
+  if(!Ctor){
+    return failVoice("浏览器不支持识别");
+  }
+
+  let errors=0;
+  let empty=0;
+  let t=performance.now();
+  let sync=t;
+
+  // SmoothChase 改为在字符坐标运行。
+  const chase=new SmoothChase(display);
+
+  function spawn(){
+    const g=++V.gen;
+
+    const live=()=>
+      g===V.gen&&
+      S.playing&&
+      S.driveMode==="voice"&&
+      S.mode==="continuous";
+
+    const guard=(name,fn)=>e=>{
+      if(!live())return;
+
+      try{
+        fn(e);
+      }catch(err){
+        console.error(name,err);
+
+        failVoice(
+          name+" "+(err.message||err.name)
+        );
+      }
+    };
+
+    const read=resultReader();
+
+    let got=false;
+
+    V.state="listening";
+    V.msg="启动中";
+
+    setVoiceStatus();
+
+    function restart(code){
+      release();
+
+      tracker.reset(V.c);
+
+      V.p=V.pred=V.c;
+
+      if(code==="network"&&++errors>=3){
+        return failVoice("连续网络错误");
+      }
+
+      if(!got&&++empty>=5){
+        return failVoice("多次无结果");
+      }
+
+      V.state="listening";
+      V.heard="";
+      V.msg=code+"，重连中";
+
+      logVoice(V.msg);
+
+      setVoiceStatus();
+
+      retry=setTimeout(
+        spawn,
+        Math.min(
+          4000,
+          250*2**Math.max(errors,empty)
+        )
+      );
+    }
+
+    try{
+      const r=rec=new Ctor();
+
+      r.lang="zh-CN";
+      r.continuous=true;
+      r.interimResults=true;
+      r.maxAlternatives=1;
+
+      r.onstart=guard("start",()=>{
+        clearTimeout(watch);
+
+        V.msg="";
+
+        logVoice("start");
+
+        setVoiceStatus();
+      });
+
+      r.onresult=guard("result",e=>{
+        clearTimeout(watch);
+
+        if(read(e)){
+          got=true;
+
+          errors=0;
+          empty=0;
+        }
+      });
+
+      r.onend=guard("end",()=>{
+        restart("end");
+      });
+
+      r.onnomatch=guard("nomatch",()=>{
+        V.msg="未识别，请重读";
+
+        logVoice("nomatch");
+
+        setVoiceStatus();
+      });
+
+      r.onerror=guard("error",e=>{
+        const code=e.error||"unknown";
+
+        logVoice("error "+code);
+
+        if(
+          ["network","no-speech","aborted"]
+            .includes(code)
+        ){
+          restart(code);
+        }else{
+          failVoice(
+            ({
+              "not-allowed":"麦克风权限未获准",
+              "service-not-allowed":"语音服务不可用",
+              "audio-capture":"无法采集声音"
+            })[code]||code
+          );
+        }
+      });
+
+      watch=setTimeout(
+        guard("超时",()=>{
+          failVoice("启动超时");
+        }),
+        30000
+      );
+
+      r.start();
+
+    }catch(e){
+      failVoice("启动失败 "+e.name);
+    }
+  }
+
+  function tick(now){
+    voiceRaf=null;
+
+    if(
+      !S.playing||
+      S.mode!=="continuous"||
+      S.driveMode!=="voice"
+    ){
+      return;
+    }
+
+    try{
+      const dt=clamp(
+        (now-t)/1000,
+        0,
+        0.05
+      );
+
+      t=now;
+
+      V.frames++;
+
+      V.pred=Math.min(
+        book.length,
+        tracker.predict(now)
+      );
+
+      const target=Math.max(V.pred,V.p);
+
+      V.goal=offsetAt(target);
+
+      // 第一重限速，每秒最多追赶 8 字。
+      const next=chase.step(dt,target,8);
+
+      const old=scroller.getOffsetPx();
+
+      const y=offsetAt(next);
+
+      // 第二重限速，每秒最多 1.5 行。
+      const cap=
+        old+2.25*S.fontSizePx*dt;
+
+      if(y>old){
+        scroller.setOffsetPx(
+          Math.min(y,cap)
+        );
+      }
+
+      // 垂直限速生效时，真实显示字符也同步限速。
+      display=chase.x=y>cap
+        ?Math.max(
+           display,
+           Math.min(next,charAt(cap))
+         )
+        :next;
+
+      if(now-sync>=150){
+        sync=now;
+        syncProgress();
+        dump();
+      }
+
+      // 到达全文末尾且显示追赶完成后再停止。
+      if(
+        V.c===book.length&&
+        limit-scroller.getOffsetPx()<0.1
+      ){
+        scroller.setOffsetPx(limit);
+
+        display=book.length;
+
+        setPlaying(false);
+
+        V.msg="已读完，点重置回到开头";
+
+        setVoiceStatus();
+
+        return;
+      }
+
+      voiceRaf=requestAnimationFrame(tick);
+
+    }catch(e){
+      console.error("tick",e);
+
+      failVoice("滚动异常 "+e.name);
+    }
+  }
+
+  spawn();
+
+  if(S.playing){
+    voiceRaf=requestAnimationFrame(tick);
+  }
+}
+
 
 /* ---------- 直写 DOM 渲染（无框架重渲染） ---------- */
 function renderStats(){
@@ -450,14 +1261,14 @@ function renderStats(){
   syncProgress();
 }
 function renderText(){
-  const t=S.scriptText||"\n";
+  rebuild();const t=S.scriptText||'\n';
   els.contText.textContent=t;els.pageText.textContent=t;
   els.contText.style.fontSize=S.fontSizePx+"px";
   els.pageText.style.fontSize=S.fontSizePx+"px";
   renderStats();
   els.commitBtn.disabled=!S.scriptText.trim();
   els.saveToLib.hidden=!(!S.currentScriptId&&S.scriptText.trim());
-  requestAnimationFrame(()=>{scroller.recompute();syncProgress()});
+  layoutReader();
 }
 function pressBtns(attr,val){
   document.querySelectorAll("[data-"+attr+"]").forEach(b=>
@@ -513,81 +1324,182 @@ function renderLibrary(){
 }
 
 /* ---------- 播放/模式/驱动 ---------- */
-let lastOffset=0;
+
 function setPlaying(v){
-  S.playing=v;
-  els.playBtn.setAttribute("aria-label",v?"暂停":"播放");
-  if(v&&S.mode==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
-  syncProgress();
-  updateWakeLock();
-}
-function setMode(m){
-  if(S.mode===m){renderSettings();return}
-  if(S.mode==="continuous")lastOffset=scroller.getOffsetPx();
-  S.mode=m;
-  if(m==="paging")setDriveMode("speed");
-  renderSettings();
-  layoutReader();
-  if(m==="continuous"){scroller.setOffsetPx(lastOffset);syncProgress()}
-  if(S.playing&&m==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
-}
-function setDriveMode(d){
-  S.driveMode=d;
-  if(d==="voice"){
-    if(S.mode!=="continuous")setMode("continuous");
-    scroller.pause();
-    renderSettings();startVoice();
-  }else{
-    stopVoice();renderSettings();
-    if(S.playing&&S.mode==="continuous")scroller.play();
+  clearTimeout(singleTapTimer);
+
+  const play=
+    !!v&&
+    S.mode==="continuous"&&
+    document.visibilityState!=="hidden";
+
+  if(play&&S.playing)return;
+
+  // 确保同一时间只有一个驱动引擎。
+  scroller.pause();
+  stopVoice();
+
+  S.playing=play;
+
+  els.playBtn.setAttribute(
+    "aria-label",
+    play?"暂停":"播放"
+  );
+
+  if(play){
+    if(S.driveMode==="voice"){
+      startVoice();
+    }else{
+      scroller.play();
+    }
   }
+
+  syncProgress();
+
   updateWakeLock();
-}
-function handleStep(dir){
-  if(S.mode==="continuous")scroller.step(dir);
-  else els.viewport.scrollBy({top:dir*els.viewport.clientHeight,behavior:"smooth"});
-  syncProgress();if(voiceReanchor)voiceReanchor();
-}
-function handleReset(){
-  if(S.mode==="continuous")scroller.setOffsetPx(0);
-  else els.viewport.scrollTo({top:0,behavior:"smooth"});
-  readerRatio=0;syncProgress();if(voiceReanchor)voiceReanchor();
-}
-function commitScript(){
-  S.inputOpen=false;renderChrome();
-  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
-  else els.viewport.scrollTo({top:0});
-  if(voiceReanchor)voiceReanchor();
 }
 
+function setMode(m){
+  if(S.mode===m)return;
+
+  setPlaying(false);
+
+  syncProgress();
+
+  S.mode=m;
+  S.driveMode="speed";
+
+  voiceReanchor();
+
+  renderSettings();
+
+  layoutReader();
+}
+
+function setDriveMode(d){
+  if(
+    d==="voice"&&
+    S.mode==="paging"
+  ){
+    setMode("continuous");
+  }
+
+  const changed=S.driveMode!==d;
+
+  if(!changed&&S.playing)return;
+
+  setPlaying(false);
+
+  syncProgress();
+
+  S.driveMode=d;
+
+  if(changed){
+    voiceReanchor();
+  }
+
+  renderSettings();
+
+  // 点击语音跟随后立即启动。
+  if(d==="voice"){
+    setPlaying(true);
+  }
+}
+
+function seek(px){
+  scroller.setOffsetPx(px);
+
+  display=charAt(scroller.getOffsetPx());
+
+  voiceReanchor();
+
+  syncProgress();
+}
+
+function handleStep(dir){
+  if(S.mode==="paging"){
+    els.viewport.scrollBy({
+      top:dir*els.viewport.clientHeight,
+      behavior:"smooth"
+    });
+
+    return;
+  }
+
+  if(S.driveMode==="voice"){
+    setPlaying(false);
+  }
+
+  seek(
+    scroller.getOffsetPx()+
+    dir*S.fontSizePx*1.5
+  );
+}
+
+function handleReset(){
+  if(S.driveMode==="voice"){
+    setPlaying(false);
+  }
+
+  display=0;
+
+  els.viewport.scrollTop=0;
+
+  seek(0);
+}
+
+function commitScript(){
+  S.inputOpen=false;
+
+  renderChrome();
+
+  handleReset();
+
+  layoutReader();
+}
+
+
 /* ---------- 稿件库 ---------- */
+
 let libSaveTimer=null;
-function scheduleLibSave(){
-  if(!S.currentScriptId||!S.scriptText.trim())return;
+
+function flushLib(){
+  if(libSaveTimer===null)return;
+
   clearTimeout(libSaveTimer);
-  libSaveTimer=setTimeout(()=>{
+
+  libSaveTimer=null;
+
+  if(
+    !S.currentScriptId||
+    !S.scriptText.trim()
+  )return;
+
     const idx=S.library.findIndex(s=>s.id===S.currentScriptId);
     const entry={id:S.currentScriptId,
       title:idx>=0&&S.library[idx].title!=="未命名稿件"?S.library[idx].title:titleFromText(S.scriptText),
       text:S.scriptText,updatedAt:Date.now()};
     if(idx>=0)S.library[idx]=entry;else S.library.unshift(entry);
     saveLibrary();renderLibrary();
-  },800);
+
 }
-function switchScript(s){
+
+function scheduleLibSave(){
+  clearTimeout(libSaveTimer);
+
+  libSaveTimer=setTimeout(flushLib,800);
+}
+
+function switchScript(s){ flushLib();
   S.currentScriptId=s.id;saveCurrentId();S.scriptText=s.text;
   els.scriptInput.value=s.text;renderText();renderLibrary();
-  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
-  else els.viewport.scrollTo({top:0});
-  if(voiceReanchor)voiceReanchor();
+  handleReset();
 }
-function createScript(){
+function createScript(){ flushLib();
   S.currentScriptId=newScriptId();saveCurrentId();S.scriptText="";
   els.scriptInput.value="";S.inputOpen=true;
   renderText();renderLibrary();renderChrome();
-  if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
-  else els.viewport.scrollTo({top:0});
-  if(voiceReanchor)voiceReanchor();
+  handleReset();
 }
 function renameScript(s){
   const name=window.prompt("稿件名",s.title);
@@ -596,7 +1508,7 @@ function renameScript(s){
 }
 function deleteScript(s){
   if(!window.confirm("删除稿件「"+s.title+"」？"))return;
-  S.library=S.library.filter(x=>x.id!==s.id);saveLibrary();
+  flushLib();  S.library=S.library.filter(x=>x.id!==s.id);saveLibrary();
   if(S.currentScriptId===s.id){S.currentScriptId=null;saveCurrentId()}
   renderLibrary();
 }
@@ -687,7 +1599,7 @@ document.addEventListener("webkitfullscreenchange",onFsChange);
 /* ---------- 防息屏 Wake Lock（特性检测降级） ---------- */
 let wakeLock=null,wakeWanted=false;
 function updateWakeLock(){
-  wakeWanted=S.playing||S.driveMode==="voice";
+  wakeWanted=S.playing;
   if(wakeWanted&&!wakeLock&&navigator.wakeLock){
     navigator.wakeLock.request("screen").then(l=>{
       if(!wakeWanted){l.release().catch(()=>{});return}
@@ -702,18 +1614,18 @@ function updateWakeLock(){
 /* ---------- 持久化 ---------- */
 function persist(){
   lsSet(KEY,JSON.stringify({
-    offsetPx:S.mode==="continuous"?scroller.getOffsetPx():Math.round(els.viewport.scrollTop),
+    charPos:display,offsetPx:S.mode==='continuous'?scroller.getOffsetPx():els.viewport.scrollTop,
     wpm:S.wpm,fontSizePx:S.fontSizePx,manualFonts:manual,mirror:S.mirror,bg:S.bg,mode:S.mode,scriptText:S.scriptText}));
 }
 setInterval(persist,2000);
-window.addEventListener("pagehide",persist);
+window.addEventListener("pagehide",()=>{flushLib();setPlaying(false);persist()});
 window.addEventListener("beforeunload",persist);
 let wasPlayingBeforeHidden=false;
 document.addEventListener("visibilitychange",()=>{
   if(document.visibilityState==="hidden"){
-    wasPlayingBeforeHidden=S.playing&&S.mode==="continuous";
+    wasPlayingBeforeHidden=S.playing&&S.driveMode==="speed";cancelGesture();
     if(S.playing){scroller.pause();setPlaying(false)}
-    persist();
+    flushLib();persist();
   }else{
     if(wasPlayingBeforeHidden&&S.mode==="continuous"){wasPlayingBeforeHidden=false;setPlaying(true)}
     if(wakeWanted&&!wakeLock)updateWakeLock();
@@ -721,10 +1633,10 @@ document.addEventListener("visibilitychange",()=>{
 });
 
 /* ---------- 进度显示与暂停状态整行裁切（4Hz） ---------- */
-let readerRatio=0; /* 持续记录阅读进度比例，横竖屏重排时按此恢复（resize 时尺寸已变，不能现算） */
+let readerRatio=0;
 function syncProgress(){
   const v=els.viewport;
-  const rest=S.mode==="continuous"&&!S.playing&&S.driveMode==="speed";
+  const rest=S.mode==="continuous"&&!S.playing;
   const lineHeight=1.5*S.fontSizePx;
   const trim=rest?(tailSpace+scroller.getOffsetPx())%lineHeight:0;
   const cut=trim+"px";
@@ -738,7 +1650,16 @@ function syncProgress(){
   const node=$("progressPct");
   if(node&&node.textContent!==label)node.textContent=label;
 }
+
 setInterval(syncProgress,250);
+
+els.viewport.addEventListener("scroll",()=>{
+  if(S.mode==="paging"){
+    display=charAt(els.viewport.scrollTop);
+    syncProgress();
+  }
+});
+
 
 /* ---------- 手势：单击播放/双击回退/长按面板/拖动 scrub ---------- */
 let downInfo=null,lastTapT=0,singleTapTimer=null,longPressTimer=null;
@@ -755,7 +1676,7 @@ els.viewport.addEventListener("pointermove",e=>{
     if(S.mode==="continuous"&&S.playing){scroller.pause();setPlaying(false)}
   }
   if(d.moved&&S.mode==="continuous"&&!scroller.isPlaying())
-    {scroller.setOffsetPx(d.baseOffset-dy);if(voiceReanchor)voiceReanchor()}
+    seek(d.baseOffset-dy);
 });
 els.viewport.addEventListener("pointerup",()=>{
   clearTimeout(longPressTimer);
@@ -818,7 +1739,7 @@ function layoutReader(){
   const text=S.mode==="paging"?els.pageText:els.contText;
   const h=v.clientHeight;
   if(!h)return;
-  const ratio=readerRatio; /* 横竖屏/字号变化后按记录比例恢复阅读位置，不跳行 */
+  const saved=display;
   const padding=parseFloat(getComputedStyle(text).paddingLeft);
   const w=text.clientWidth-2*padding;
   const mobile=smallScreen.matches;
@@ -837,8 +1758,28 @@ function layoutReader(){
   v.style.setProperty("--half",half+"px");
   v.style.setProperty("--before",before+"px");
   v.style.setProperty("--after",tailSpace+"px");
-  if(S.mode==="continuous"){v.scrollTop=0;scroller.setOffsetPx(ratio*scroller.getMaxOffsetPx())}
-  else v.scrollTop=ratio*Math.max(0,v.scrollHeight-v.clientHeight);
+
+  rows.clear();
+
+  scroller.recompute();
+
+  limit=S.mode==="continuous"
+    ?scroller.getMaxOffsetPx()
+    :Math.max(0,v.scrollHeight-h);
+
+  const px=offsetAt(saved);
+
+  if(S.mode==="continuous"){
+    v.scrollTop=0;
+    scroller.setOffsetPx(px);
+  }else{
+    v.scrollTop=px;
+  }
+
+  display=saved;
+
+  setVoiceStatus();
+
   syncProgress();
 }
 function setFontSize(v){
@@ -852,6 +1793,7 @@ readerObserver.observe(els.viewport);
 window.addEventListener("resize",layoutReader);
 window.addEventListener("orientationchange",()=>requestAnimationFrame(layoutReader));
 if(window.visualViewport)visualViewport.addEventListener("resize",layoutReader);
+if(document.fonts)document.fonts.ready.then(layoutReader);
 els.playBtn.onclick=()=>{
   if(!S.scriptText.trim()){S.inputOpen=true;renderChrome();return}
   setPlaying(!S.playing);
@@ -871,10 +1813,10 @@ els.mirrorBtn.onclick=()=>{S.mirror=!S.mirror;renderSettings()};
 els.focusBtn.onclick=()=>{S.focusBand=!S.focusBand;renderSettings()};
 $("fsBtn").onclick=toggleFullscreen;
 els.exitFs.onclick=exitFullscreen;
-els.editBtn.onclick=()=>{S.inputOpen=!S.inputOpen;renderChrome()};
+els.editBtn.onclick=()=>{setPlaying(false);S.inputOpen=!S.inputOpen;renderChrome()};
 els.expandDock.onclick=()=>{S.panelOpen=true;renderChrome()};
 $("newScript").onclick=createScript;
-els.saveToLib.onclick=()=>{S.currentScriptId=newScriptId();saveCurrentId();scheduleLibSave();renderLibrary()};
+els.saveToLib.onclick=()=>{flushLib();S.currentScriptId=newScriptId();saveCurrentId();scheduleLibSave();renderLibrary()};
 els.scriptInput.oninput=e=>{S.scriptText=e.target.value;renderText();scheduleLibSave()};
 els.commitBtn.onclick=commitScript;
 els.uploadBtn.onclick=()=>els.fileInput.click();
@@ -910,8 +1852,29 @@ els.fileInput.onchange=e=>{
   els.scriptInput.value=S.scriptText;
   renderSettings();renderText();renderLibrary();renderChrome();
   layoutReader();
-  if(S.mode==="continuous"){scroller.setOffsetPx(restoreOffset);lastOffset=scroller.getOffsetPx()}
-  else els.viewport.scrollTop=restoreOffset;
+
+  if(saved?.charPos!=null){
+    restoreOffset=offsetAt(
+      clamp(saved.charPos,0,book.length)
+    );
+  }
+
+  if(S.mode==="continuous"){
+    scroller.setOffsetPx(restoreOffset);
+  }else{
+    els.viewport.scrollTop=restoreOffset;
+
+    display=charAt(els.viewport.scrollTop);
+  }
+
+  if(saved?.charPos!=null){
+    display=clamp(
+      saved.charPos,
+      0,
+      book.length
+    );
+  }
+
   syncProgress();
   if("serviceWorker"in navigator)
     navigator.serviceWorker.register(new URL("sw.js",location.href)).catch(()=>{});
