@@ -178,7 +178,7 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
   <div class="row"><span class="lab">镜像</span><button class="switch" id="mirrorBtn" aria-pressed="false" aria-label="镜像"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M12 3V21 M9 6L3 18H9Z M15 6L21 18H15Z "/></svg></button><span id="mirrorLab" class="swLab">关闭</span></div>
   <div class="row"><span class="lab">焦点带</span><button class="switch" id="focusBtn" aria-pressed="true" aria-label="焦点带"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6H18M3 12H21M6 18H18"/></svg></button><span id="focusLab" class="swLab">开</span></div>
   <div class="row"><span class="lab">预设</span><button class="chip pill" data-preset="black,36"> 演播室 </button><button class="chip pill" data-preset="neon,40"> 深空大字 </button><button class="chip pill" data-preset="white,32"> 白天白底 </button><button class="chip pill" data-preset="black,56"> 大字远读 </button><button class="chip pill" id="autoFont" type="button"> 自动字号 </button></div>
-<button id="vToggle" class="chip">语音诊断 V4</button>  <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
+<button id="vToggle" class="chip">语音诊断 V5</button>  <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
   </details></div>
   <label class="slider" title="字号（px）"><span class="top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M2 18L6 8 10 18 M3.5 15H8.5 M11 18L16.5 4 22 18 M13 13H20 "/></svg><output id="fontOut" for="fontSize">32</output></span><input type="range" id="fontSize" aria-label="字号（px）" min="18" max="110" step="2" value="32"></label></div>
   <button id="expandDock" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#tune"/></svg> 展开控制面板 </button>
@@ -290,11 +290,6 @@ const scroller=(()=>{
 // V4：逻辑位置按归一化码点计。
 // DOM Range 使用原文 UTF-16 偏移。
 
-const normalize=s=>Array.from(
-  s.normalize("NFKC")
-   .toLowerCase()
-   .replace(/[^\p{L}\p{N}]/gu,"")
-);
 
 let book=[];
 let raw=[];
@@ -310,20 +305,11 @@ function rebuild(){
   if(S.playing)setPlaying(false);
 
   source=S.scriptText;
-  book=[];
-  raw=[];
   rows.clear();
-
-  let i=0;
-
-  for(const ch of source){
-    for(const x of normalize(ch)){
-      book.push(x);
-      raw.push(i);
-    }
-
-    i+=ch.length;
-  }
+  const toks=speechTokens(source);
+  book=toks.map(x=>x.t);
+  raw=toks.map(x=>x.raw);
+  vIndex=null;
 
   display=0;
   els.viewport.scrollTop=0;
@@ -425,148 +411,290 @@ function charAt(y){
     );
 }
 
-const exact=(a,i)=>
-  a.every((ch,k)=>book[i+k]===ch);
+/* ================= V5 双向语音跟随 =================
+   全文倒排索引 + 候选评分 + 双帧重定位确认。
+   任意一句起读、回上一句、跳读两段都能全局定位；
+   单帧误识别不跳，停顿不推进。 */
 
-// 同一次动态规划计算多个候选终点的编辑距离。
-function editDist(a,start,n){
-  let prev=Array.from(
-    {length:n+1},
-    (_,j)=>j
-  );
+/* ---- 数字/日期/时间归一化：稿件与 ASR 走同一管线 ---- */
+const CN_DIGIT={"零":0,"〇":0,"一":1,"二":2,"两":2,"三":3,"四":4,"五":5,"六":6,"七":7,"八":8,"九":9};
+const CN_UNIT={"十":10,"百":100,"千":1000,"万":10000,"亿":100000000};
+const CN_NUM_CHARS="零〇一二两三四五六七八九十百千万亿";
 
-  let cur=[];
-
-  for(let i=1;i<=a.length;i++){
-    cur[0]=i;
-
-    for(let j=1;j<=n;j++){
-      cur[j]=Math.min(
-        prev[j]+1,
-        cur[j-1]+1,
-        prev[j-1]+(
-          a[i-1]===book[start+j-1]?0:1
-        )
-      );
+function cnNumber(s){
+  if(!s)return null;
+  const dot=s.indexOf("点");
+  if(dot>=0){
+    const a=cnNumber(s.slice(0,dot));
+    const b=s.slice(dot+1);
+    if(a===null||![...b].every(c=>c in CN_DIGIT))return null;
+    return a+[...b].map(c=>CN_DIGIT[c]).join("");
+  }
+  const chars=[...s];
+  if(chars.every(c=>c in CN_DIGIT)){
+    // 逐位读法：二零二五 -> 2025；单个数字直接映射
+    return chars.map(c=>CN_DIGIT[c]).join("");
+  }
+  let total=0,section=0,num=null;
+  for(const c of chars){
+    if(c in CN_DIGIT){num=CN_DIGIT[c];continue}
+    const u=CN_UNIT[c];
+    if(u===undefined)return null;
+    if(u>=10000){
+      section=(section+(num||0))*u;
+      total+=section;section=0;num=null;
+    }else{
+      section+=(num===null?1:num)*u;
+      num=null;
     }
+  }
+  return String(total+section+(num||0));
+}
 
+const RE_CN_DATE=new RegExp("^(["+CN_NUM_CHARS+"]{2,})年(["+CN_NUM_CHARS+"]{1,3})月(["+CN_NUM_CHARS+"]{1,3})[日号]");
+const RE_AR_DATE=/^(\d{4})[-/年](\d{1,2})[-/月](\d{1,2})[日号]?/;
+const RE_CN_TIME=new RegExp("^(["+CN_NUM_CHARS+"]+)点(["+CN_NUM_CHARS+"]+)分(?:(["+CN_NUM_CHARS+"]+)秒)?");
+const RE_AR_TIME=/^(\d{1,2}):(\d{2})(?::(\d{2}))?/;
+const RE_CN_MONEY=new RegExp("^(["+CN_NUM_CHARS+"]+)(?:块钱|块)");
+const RE_AR_MONEY=/^(\d+)(?:块钱|块)/;
+const RE_CN_RUN=new RegExp("^["+CN_NUM_CHARS+"]+(?:点[零一二三四五六七八九]+)?");
+const pad2=s=>String(s).padStart(2,"0");
+
+// 文本 -> 语音符号流，附原文偏移映射（edge）
+function speechTokens(text){
+  const s=String(text).normalize("NFKC").toLowerCase();
+  const out=[];
+  const emit=(str,raw)=>{for(const ch of str)out.push({t:ch,raw})};
+  let i=0;
+  while(i<s.length){
+    const rest=s.slice(i);
+    let m;
+    if((m=rest.match(RE_CN_DATE))){
+      const y=cnNumber(m[1]),mo=cnNumber(m[2]),d=cnNumber(m[3]);
+      if(y!==null&&mo!==null&&d!==null){emit(y+pad2(mo)+pad2(d),i);i+=m[0].length;continue}
+    }
+    if((m=rest.match(RE_AR_DATE))){
+      emit(m[1]+pad2(m[2])+pad2(m[3]),i);i+=m[0].length;continue;
+    }
+    if((m=rest.match(RE_CN_TIME))){
+      const h=cnNumber(m[1]),mi=cnNumber(m[2]),se=m[3]?cnNumber(m[3]):null;
+      if(h!==null&&mi!==null&&(m[3]===undefined||se!==null)){
+        emit(h+pad2(mi)+(se!==null?pad2(se):""),i);i+=m[0].length;continue;
+      }
+    }
+    if((m=rest.match(RE_AR_TIME))){
+      emit(String(Number(m[1]))+m[2]+(m[3]||""),i);i+=m[0].length;continue;
+    }
+    if((m=rest.match(RE_CN_MONEY))){
+      const v=cnNumber(m[1]);
+      if(v!==null){emit(v+"元",i);i+=m[0].length;continue}
+    }
+    if((m=rest.match(RE_AR_MONEY))){
+      emit(m[1]+"元",i);i+=m[0].length;continue;
+    }
+    if((m=rest.match(RE_CN_RUN))){
+      const v=cnNumber(m[0]);
+      if(v!==null){emit(v,i);i+=m[0].length;continue}
+    }
+    const ch=String.fromCodePoint(s.codePointAt(i));
+    if(/[\p{L}\p{N}]/u.test(ch))out.push({t:ch,raw:i});
+    i+=ch.length;
+  }
+  return out;
+}
+
+const normalize=s=>speechTokens(s).map(x=>x.t);
+
+/* ---- 同音归并键 ---- */
+const HOMO={};
+for(const g of["的得地","他她它","在再","是事市式试","有又由右","和河合何","做作座坐","已以","不步部","人认","生声升","中钟终","来莱","看刊","读独","测册侧","效校笑","春村","田甜填","金今斤","银因音","行型形","长常场","发法","收手首","款宽","账帐章","号好","码马","单但旦","位为未","明名","细西息","清青轻","对队","到道倒","过国","时十实","间件见","年念","月越","日入","元原圆园","百摆","千签","万晚","亿意易","点电店","分份","秒苗","转专","账障","户互护","借界","记纪计","流留刘","水谁","明鸣","细系","清情晴","单担","打大达","印应","证正政","据句具","起其期","诉速素","状装壮","对兑","应映","原源","件建健","直值职","接结节","上尚","传船","被备背","告高","于鱼余","当党","状撞","态太","已矣","款宽","对队兑","应硬","起启","诉塑","证症","据剧","原园","件间","直植","接街","上伤","传穿","被倍","告搞","于与","当档","收搜","款筐","状庄","态泰","已椅"]){
+  const a=[...g];
+  for(const c of a)HOMO[c]=a[0];
+}
+const keyOf=ch=>HOMO[ch]||ch;
+
+/* ---- 全文倒排索引 ---- */
+let vIndex=null;
+function makeIndex(){
+  const keys=book.map(keyOf);
+  const table=new Map();
+  for(const n of[2,3]){
+    for(let i=0;i+n<=keys.length;i++){
+      const k=n+":"+keys.slice(i,i+n).join("\u0001");
+      let arr=table.get(k);
+      if(!arr)table.set(k,arr=[]);
+      arr.push(i);
+    }
+  }
+  return{keys,table};
+}
+function ensureIndex(){
+  if(!vIndex)vIndex=makeIndex();
+  return vIndex;
+}
+
+/* ---- 候选评分：加权编辑距离 + Dice + 最长连续匹配 ---- */
+function weightedEdit(q,start,m){
+  let prev=Array.from({length:m+1},(_,j)=>j);
+  let cur=new Array(m+1);
+  for(let i=1;i<=q.length;i++){
+    cur[0]=i;
+    for(let j=1;j<=m;j++){
+      const b=book[start+j-1];
+      const cost=q[i-1]===b?0:(keyOf(q[i-1])===keyOf(b)?0.22:1);
+      cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+cost);
+    }
     [prev,cur]=[cur,prev];
   }
-
-  return prev;
+  return prev[m];
 }
 
-// 近距离优先匹配。
-function matchChunk(a,p){
-  const n=a.length;
-
-  if(exact(a,p))return p+n;
-
-  if(n<4)return -1;
-
-  let cost=Infinity;
-  let end=-1;
-
-  const d=n<6?0:Math.floor(n/4);
-
-  for(
-    let i=Math.max(0,p-3);
-    i<=Math.min(book.length-1,p+2);
-    i++
-  ){
-    const m=Math.min(n+d,book.length-i);
-    const dist=editDist(a,i,m);
-
-    for(let j=n-d;j<=m;j++){
-      if(i+j<=p||dist[j]>d)continue;
-
-      const c=
-        dist[j]*10+
-        Math.abs(i-p)+
-        0.25*Math.abs(j-n);
-
-      if(c<cost){
-        cost=c;
-        end=i+j;
+function scoreEnd(q,start){
+  const n=q.length;
+  const idx=ensureIndex();
+  const qk=q.map(keyOf);
+  let best=null;
+  for(let m=Math.max(1,n-2);m<=n+2;m++){
+    if(start+m>book.length)break;
+    const d=weightedEdit(q,start,m);
+    const E=1-d/Math.max(n,m);
+    // bigram Dice（同音键）
+    const gq=new Map(),gc=new Map();
+    for(let i=0;i+1<n;i++){const k=qk[i]+qk[i+1];gq.set(k,(gq.get(k)||0)+1)}
+    for(let i=0;i+1<m;i++){const k=idx.keys[start+i]+idx.keys[start+i+1];gc.set(k,(gc.get(k)||0)+1)}
+    let inter=0;
+    for(const[k,v]of gq)inter+=Math.min(v,gc.get(k)||0);
+    const B=(n>1&&m>1)?2*inter/((n-1)+(m-1)):0;
+    // 最长连续匹配（同音键）
+    let cont=0,run=0;
+    for(let i=0;i<Math.min(n,m);i++){
+      run=qk[i]===idx.keys[start+i]?run+1:0;
+      if(run>cont)cont=run;
+    }
+    // 错位一格的连续段也算（插漏字）
+    for(const sh of[-1,1]){
+      run=0;
+      for(let i=0;i<n;i++){
+        const j=i+sh;
+        run=(j>=0&&j<m&&qk[i]===idx.keys[start+j])?run+1:0;
+        if(run>cont)cont=run;
       }
     }
+    const R=cont/n;
+    const Q=0.60*E+0.22*B+0.18*R;
+    const cand={start,end:start+m,n,Q,dice:B,cont,exact:d===0};
+    if(!best||Q-0.01*Math.abs(m-n)>best.Q-0.01*Math.abs(best.end-best.start-n))best=cand;
   }
-
-  return end;
+  return best;
 }
 
-// 允许分段匹配，返回消费长度。
-// 局部失败时允许有限范围内重新定位。
-// 禁止全文搜索。
-function matchForward(a,p){
-  let used=0;
-  let why="局部";
+function thresholdOK(c){
+  const local=Math.abs(c.end-V.c)<=12;
+  c.local=local;
+  if(c.exact){
+    if(!local&&c.n===3&&c.exactCount>1)return false;
+    if(!local&&c.n>=4&&c.n<=5&&c.diversity<3&&c.exactCount>1)return false;
+    return true;
+  }
+  if(local)return c.Q>=0.54&&c.cont>=2;
+  if(c.n<6)return false;
+  if(c.cont<3||c.dice<0.35)return false;
+  if(c.n<=8)return c.Q>=0.73;
+  if(c.n<=11)return c.Q>=0.64;
+  return c.Q>=0.56;
+}
 
-  while(used<a.length&&p<book.length){
-    const n=Math.min(18,a.length-used);
-    const len=n===18?12:n;
+/* ---- 全局定位：多尺度后缀 + 精确/模糊双路径 ---- */
+function locate(qAll){
+  if(!book.length||qAll.length<2)return null;
+  const idx=ensureIndex();
+  const q=qAll.slice(-30);
+  const scales=[...new Set([q.length,21,14,9,6,4,3,2].filter(x=>x<=q.length&&x>=2))];
+  const byEnd=new Map();
 
-    const chunk=a.slice(used,used+len);
+  const add=c=>{
+    if(!c||c.end<=0||c.start<0)return;
+    c.score=c.Q+0.018*Math.min(c.n,16)+0.065/(1+Math.abs(c.end-V.c)/18);
+    const old=byEnd.get(c.end);
+    if(!old||c.score>old.score)byEnd.set(c.end,c);
+  };
 
-    let e=matchChunk(chunk,p);
+  for(const scale of scales){
+    const s=q.slice(-scale);
+    const sk=s.map(keyOf);
+    const gram=Math.min(3,scale);
 
-    if(e<0){
-      const tail=chunk.slice(-8);
+    // 路径 A：全文精确检索（选最稀有 gram）
+    let rarePos=null;
+    for(let i=0;i+gram<=scale;i++){
+      const arr=idx.table.get(gram+":"+sk.slice(i,i+gram).join("\u0001"))||[];
+      if(!rarePos||arr.length<rarePos.arr.length)rarePos={arr,off:i};
+      if(arr.length===0)break;
+    }
+    let exactCount=0;
+    const exactEnds=[];
+    if(rarePos){
+      for(const pos of rarePos.arr){
+        const start=pos-rarePos.off;
+        if(start<0||start+scale>book.length)continue;
+        let ok=true;
+        for(let i=0;i<scale;i++)if(idx.keys[start+i]!==sk[i]){ok=false;break}
+        if(ok){exactCount++;exactEnds.push(start+scale)}
+      }
+    }
+    const diversity=new Set(s).size;
+    for(const end of exactEnds){
+      add({start:end-scale,end,n:scale,Q:1,dice:1,cont:scale,exact:true,exactCount,diversity});
+    }
 
-      // 仅接受附近唯一的强证据。
-      if(tail.length>=6){
-        for(
-          let i=p;
-          i<=Math.min(
-            book.length-tail.length,
-            p+16+len-tail.length
-          );
-          i++
-        ){
-          if(!exact(tail,i))continue;
-
-          // 存在多个同样可信的候选，拒绝跳转。
-          if(e>=0){
-            e=-1;
-            break;
-          }
-
-          e=i+tail.length;
+    // 路径 B：全文模糊投票
+    const votes=new Map();
+    for(const g of[2,3]){
+      if(g>scale)continue;
+      for(let i=0;i+g<=scale;i++){
+        const arr=idx.table.get(g+":"+sk.slice(i,i+g).join("\u0001"));
+        if(!arr||!arr.length)continue;
+        const w=(g===3?2:1)*(i>=scale*2/3?3:1);
+        const stride=arr.length>400?Math.ceil(arr.length/400):1;
+        for(let k=0;k<arr.length;k+=stride){
+          const start=arr[k]-i;
+          if(start<-1||start>=book.length)continue;
+          votes.set(start,(votes.get(start)||0)+w);
+          votes.set(start+1,(votes.get(start+1)||0)+w*0.45);
+          votes.set(start-1,(votes.get(start-1)||0)+w*0.45);
         }
       }
-
-      if(e<0){
-        return {
-          end:p,
-          used,
-          why:"失配"
-        };
-      }
-
-      why="重定位";
     }
-
-    p=e;
-    used+=len;
+    // 局部补充：当前位置附近始终参评
+    for(let start=Math.max(0,V.c-scale-2);start<=Math.min(book.length-1,V.c+3);start++){
+      votes.set(start,(votes.get(start)||0)+0.5);
+    }
+    const top=[...votes.entries()].sort((a,b)=>b[1]-a[1]).slice(0,24);
+    for(const[start]of top){
+      if(start<0)continue;
+      const c=scoreEnd(s,start);
+      if(c){c.exactCount=exactCount;c.diversity=diversity;add(c)}
+    }
   }
 
-  return {
-    end:p,
-    used,
-    why
-  };
+  const cands=[...byEnd.values()].filter(thresholdOK).sort((a,b)=>b.score-a.score);
+  if(!cands.length)return null;
+  const top=cands[0];
+  const rival=cands.find(c=>Math.abs(c.end-top.end)>12);
+  top.ambiguous=!!(rival&&top.score-rival.score<0.035&&Math.abs(Math.abs(top.end-V.c)-Math.abs(rival.end-V.c))<36);
+  return top;
 }
 
-/* 确认位置/临时预览/预测分离；预测提前 <1.2 字，静音不漂移 */
+/* ---- 语速估计（只调节追赶速度，不产生预测位移） ---- */
 class VoiceTracker{
   constructor(pos){this.reset(pos)}
   reset(pos){this.matched=pos;this.matchedAt=0;this.rate=0;this.hasMatch=false}
   feed(endPos,now){
     const delta=endPos-this.matched;
-    if(delta<=0)return;
+    if(delta<=0){this.matched=endPos;this.matchedAt=now;return}
     if(this.hasMatch){
       const dt=(now-this.matchedAt)/1000;
-      if(dt>=0.15&&dt<=4)this.rate=this.rate*0.7+Math.min(5,delta/dt)*0.3;
+      if(dt>=0.15&&dt<=4)this.rate=this.rate*0.7+Math.min(6,delta/dt)*0.3;
     }else this.rate=3;
     this.matched=endPos;this.matchedAt=now;this.hasMatch=true;
   }
@@ -576,13 +704,16 @@ class VoiceTracker{
     return this.matched+this.rate*0.24*(1-Math.exp(-t/0.24));
   }
 }
-/* 单向限速指数平滑：数学保证不回拉、不过冲 */
+/* 双向限速平滑：小步平滑追赶，大跳由调用方直接定位 */
 class SmoothChase{
   constructor(x){this.x=x}
   step(dtSec,target,maxSpeed){
     const dt=clamp(dtSec,0,0.05);
-    if(!dt||target<=this.x)return this.x;
-    this.x=Math.min(target,this.x+maxSpeed*dt,this.x+(target-this.x)*(1-Math.exp(-8*dt)));
+    if(!dt||target===this.x)return this.x;
+    const dir=target>this.x?1:-1;
+    const move=Math.min(Math.abs(target-this.x),maxSpeed*dt,Math.abs(target-this.x)*(1-Math.exp(-8*dt))+maxSpeed*dt*0.5);
+    this.x+=dir*move;
+    if((dir>0&&this.x>target)||(dir<0&&this.x<target))this.x=target;
     return this.x;
   }
 }
@@ -597,7 +728,9 @@ const V={
   frames:0,
   msg:"",
   heard:"",
-  trace:[]
+  trace:[],
+  pending:null,
+  lastKey:""
 };
 
 const tracker=new VoiceTracker(0);
@@ -614,538 +747,273 @@ $("vToggle").onclick=()=>{
   dump();
 };
 
-// 诊断面板仅保留内存日志，不写入稿件库。
 function dump(){
   if(debug.hidden)return;
-
   const f=x=>x.toFixed(1);
-
   debug.textContent=[
-    "V4 "+V.state+
+    "V5 "+V.state+
       " "+S.driveMode+"/"+S.mode+
       " play="+Number(S.playing)+
       " gen="+V.gen+
       " raf="+V.frames,
-
     "C="+V.c+
       " P="+V.p+
       " 预测="+f(V.pred)+
       " 显示="+f(display)+
       " / "+book.length,
-
     "目标="+f(V.goal)+
       " 实际="+f(scroller.getOffsetPx())+
       " 上限="+limit+" px",
-
     ...V.trace.slice(-7)
-
   ].join("\n");
 }
 
 function logVoice(s){
-  V.trace.push(
-    Math.round(performance.now())+
-    " g"+V.gen+" "+s
-  );
-
+  V.trace.push(Math.round(performance.now())+" g"+V.gen+" "+s);
   if(V.trace.length>40)V.trace.shift();
-
   dump();
 }
 
 function setVoiceStatus(){
   els.voiceStatus.hidden=S.driveMode!=="voice";
-
   const title={
     idle:"待机",
     listening:"聆听中",
+    locating:"定位中",
     tracking:"跟随中",
     paused:"已暂停",
     degraded:"跟随中断"
   };
-
-  const tail=
-    limit>0&&
-    scroller.getOffsetPx()>=limit-0.1;
-
+  const tail=book.length&&V.c>=book.length;
   const note=V.msg||(
     !limit&&book.length
       ?"无滚动空间，可放大字号"
       :tail
-        ?"已到末行，可重置"
+        ?"已到末行，可回读"
         :V.heard.slice(-10)
   );
-
   els.voiceStatus.textContent=
-    title[V.state]+
+    (title[V.state]||V.state)+
     " · "+V.c+" 字"+
     (note?" · "+note:"");
-
   dump();
 }
 
 function voiceReanchor(){
-  V.c=V.p=V.pred=clamp(
-    Math.round(display),
-    0,
-    book.length
-  );
-
+  V.c=V.p=V.pred=clamp(Math.round(display),0,book.length);
   tracker.reset(V.c);
-
+  V.pending=null;
+  V.lastKey="";
   V.msg="";
   V.heard="";
   V.goal=scroller.getOffsetPx();
-
-  V.state=S.driveMode==="voice"
-    ?"paused"
-    :"idle";
-
+  V.state=S.driveMode==="voice"?"paused":"idle";
   setVoiceStatus();
 }
 
-// 在 abort 前立即使旧代际失效。
-// 即使 abort 同步触发 onend，也不会重新启动。
 function release(){
   ++V.gen;
-
   clearTimeout(watch);
   clearTimeout(retry);
-
   const old=rec;
-
   rec=null;
-
   if(old){
-    try{
-      old.abort?old.abort():old.stop();
-    }catch(e){
-      logVoice("停止 "+e.name);
-    }
+    try{old.abort?old.abort():old.stop()}
+    catch(e){logVoice("停止 "+e.name)}
   }
 }
 
 function stopVoice(){
   release();
-
-  if(voiceRaf!==null){
-    cancelAnimationFrame(voiceRaf);
-  }
-
+  if(voiceRaf!==null)cancelAnimationFrame(voiceRaf);
   voiceRaf=null;
-
   tracker.reset(V.c);
-
   V.p=V.pred=V.c;
-
-  V.state=S.driveMode==="voice"
-    ?"paused"
-    :"idle";
-
+  V.pending=null;
+  V.state=S.driveMode==="voice"?"paused":"idle";
   V.msg="";
   V.heard="";
-
   setVoiceStatus();
 }
 
 function failVoice(reason){
   setPlaying(false);
-
   V.state="degraded";
-
   V.msg=reason+"，可重试或选定速";
-
   logVoice(reason);
-
   setVoiceStatus();
 }
 
-// 只有严格增加的位置才能更新 EMA。
+// 双向确认：前进、回读、全局重定位都走这里
 function confirmVoice(p,kind){
-  if(p<=V.c)return;
-
+  p=clamp(Math.round(p),0,book.length);
+  const back=p<V.c;
   V.c=p;
-
-  tracker.feed(p,performance.now());
-
+  V.p=p;
+  V.pending=null;
+  if(back)tracker.reset(p);
+  else tracker.feed(p,performance.now());
   V.state="tracking";
   V.msg="";
-
   logVoice(kind+" → "+p);
 }
 
-// 每个识别实例使用独立槽位账本。
-// base 只随 final 前进。
-// 稳定临时前缀从相同的 base 计算绝对位置，
-// 防止随后到达的 final 重复累计同一段文字。
+/* 识别结果读取：槽位账本 + 全局定位决策。
+   本地跟随立即确认；全局重定位（远跳/回退）需两帧独立证据，
+   同一结果重复派发不计票，证据间隔 >1800ms 作废。 */
 function resultReader(){
   let slots=[];
-  let cut=0;
-  let base=V.c;
-  let pending=[];
-  let prev=[];
-  let memo=null;
-
-  function align(a){
-    // 长时间累计的临时结果可以复用已验证前缀。
-    if(
-      memo&&
-      a.length>=memo.n&&
-      memo.key.every((x,i)=>a[i]===x)
-    ){
-      const r=matchForward(
-        a.slice(memo.n),
-        memo.p
-      );
-
-      r.used+=memo.n;
-
-      return r;
-    }
-
-    let hit=matchForward(a,base);
-
-    // 待处理文本可能完全错误。
-    // 允许新到的独立文本重新提供证据。
-    if(
-      !hit.used&&
-      pending.length&&
-      a.length>pending.length
-    ){
-      const fresh=matchForward(
-        a.slice(pending.length),
-        base
-      );
-
-      if(fresh.used){
-        fresh.used+=pending.length;
-        hit=fresh;
-      }
-    }
-
-    return hit;
-  }
 
   return e=>{
     const rs=e.results;
     const n=rs.length;
     const ix=e.resultIndex;
-
-    let from=
-      Number.isInteger(ix)&&
-      ix>=0&&
-      ix<=Math.min(slots.length,n)
-        ?ix
-        :0;
-
-    if(n<cut){
-      throw Error("final 槽位缩短");
-    }
-
-    // 允许临时结果尾部被撤销。
+    let from=Number.isInteger(ix)&&ix>=0&&ix<=Math.min(slots.length,n)?ix:0;
     slots.length=n;
-
     for(let i=from;i<n;i++){
       const r=rs[i];
       const s=r?.[0]?.transcript;
+      if(typeof s!=="string")throw Error("结果结构异常");
+      slots[i]={s,f:r.isFinal===true};
+    }
+    const heardText=slots.map(x=>x.s).join("");
+    const allTokens=normalize(heardText);
+    const tokens=allTokens;
+    V.heard=heardText;
+    if(tokens.length<2){
+      if(heardText){V.state="listening";setVoiceStatus()}
+      return !!heardText;
+    }
+    const key=tokens.slice(-30).join("\u0001");
+    if(key===V.lastKey)return true; // 重复派发不计票
+    V.lastKey=key;
 
-      if(typeof s!=="string"){
-        throw Error("结果结构异常");
-      }
-
-      if(i<cut){
-        if(!r.isFinal||slots[i].s!==s){
-          throw Error("final 槽位改写");
-        }
-      }else{
-        slots[i]={
-          s,
-          f:r.isFinal===true
-        };
-      }
+    const r=locate(tokens);
+    if(!r||r.ambiguous){
+      V.state="locating";
+      V.msg="正在定位";
+      V.p=V.c;
+      logVoice("定位中 "+(r?"候选冲突":"无匹配")+" heard="+tokens.slice(-12).join(""));
+      setVoiceStatus();
+      return true;
     }
 
-    let nf=0;
-    let why="";
-    let heard="";
-    let progress=false;
-
-    const before=V.c;
-
-    // 消费新增 final。
-    while(cut<n&&slots[cut].f){
-      const s=slots[cut++].s;
-
-      nf++;
-      heard=s;
-
-      const a=pending.concat(normalize(s));
-
-      const r=align(a);
-
-      base=r.end;
-      why=r.why;
-
-      // 保留有限长度的未匹配上下文。
-      pending=a.slice(r.used).slice(-16);
-
-      confirmVoice(base,"final");
-
-      prev=[];
-      memo=null;
+    if(r.local){
+      V.pending=null;
+      if(r.end!==V.c)confirmVoice(r.end,"跟随");
+      else{V.state="tracking";V.msg=""}
+      V.p=V.c;
+      setVoiceStatus();
+      return true;
     }
 
-    const interim=slots.slice(cut);
-
-    if(interim.some(x=>x.f)){
-      throw Error("槽位顺序异常");
+    // 全局重定位：双帧确认
+    const now=performance.now();
+    const pend=V.pending;
+    const consistent=pend&&
+      now-pend.at<=1800&&
+      Math.abs(r.start-pend.start)<=36&&
+      r.end>=pend.end-3&&
+      r.end<=pend.end+36;
+    if(consistent){
+      confirmVoice(r.end,r.end<V.c?"回读":"重定位");
+    }else{
+      V.pending={start:r.start,end:r.end,at:now};
+      V.state="locating";
+      V.msg="正在定位";
+      V.p=V.c;
+      logVoice("待确认 → "+r.end+" Q="+r.Q.toFixed(2));
     }
-
-    const tmp=interim.map(x=>x.s).join("");
-
-    const a=pending.concat(normalize(tmp));
-
-    // 计算连续两次临时结果的最长公共前缀。
-    let k=0;
-
-    while(
-      k<a.length&&
-      k<prev.length&&
-      a[k]===prev[k]
-    ){
-      k++;
-    }
-
-    // 两次观察均保留至少 5 字。
-    // 再留下一个容易改写的末字。
-    if(tmp&&k>=5){
-      const stable=a.slice(0,k-1);
-
-      const r=align(stable);
-
-      if(
-        r.used===stable.length&&
-        r.end>base
-      ){
-        confirmVoice(r.end,"稳定");
-
-        if(r.used>=24){
-          memo={
-            key:stable,
-            n:r.used,
-            p:r.end
-          };
-        }
-      }
-    }
-
-    // 未稳定的剩余临时文本仍只允许预览 3 字。
-    V.p=V.c;
-
-    if(tmp&&a.length>=2){
-      const r=align(a);
-
-      why=r.why;
-
-      if(r.used===a.length){
-        V.p=clamp(r.end,V.c,V.c+3);
-      }
-    }
-
-    prev=tmp?a:[];
-
-    V.heard=tmp||heard;
-
-    progress=V.c>before||V.p>V.c;
-
-    if(!progress&&why==="失配"){
-      V.state="listening";
-    }
-
-    V.msg=!progress&&why==="失配"
-      ?"未对齐，请从焦点行续读"
-      :"";
-
-    logVoice(
-      "i="+ix+"/"+n+
-      " F+"+nf+
-      " I="+interim.length+
-      " 共="+k+
-      " "+why
-    );
-
     setVoiceStatus();
-
-    return !!(tmp||heard);
+    return true;
   };
 }
 
 function startVoice(){
-  const Ctor=
-    window.SpeechRecognition||
-    window.webkitSpeechRecognition;
-
-  if(V.c===book.length&&V.c){
-    setPlaying(false);
-
-    V.msg="已读完，请重置";
-
-    setVoiceStatus();
-
-    return;
-  }
-
-  if(!book.length){
-    return failVoice("没有可读文字");
-  }
-
-  if(!Ctor){
-    return failVoice("浏览器不支持识别");
-  }
+  const Ctor=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(!book.length)return failVoice("没有可读文字");
+  if(!Ctor)return failVoice("浏览器不支持识别");
 
   let errors=0;
   let empty=0;
   let t=performance.now();
   let sync=t;
-
-  // SmoothChase 改为在字符坐标运行。
   const chase=new SmoothChase(display);
 
   function spawn(){
     const g=++V.gen;
-
     const live=()=>
       g===V.gen&&
       S.playing&&
       S.driveMode==="voice"&&
       S.mode==="continuous";
-
     const guard=(name,fn)=>e=>{
       if(!live())return;
-
-      try{
-        fn(e);
-      }catch(err){
+      try{fn(e)}
+      catch(err){
         console.error(name,err);
-
-        failVoice(
-          name+" "+(err.message||err.name)
-        );
+        failVoice(name+" "+(err.message||err.name));
       }
     };
-
     const read=resultReader();
-
     let got=false;
-
     V.state="listening";
     V.msg="启动中";
-
     setVoiceStatus();
 
     function restart(code){
       release();
-
       tracker.reset(V.c);
-
       V.p=V.pred=V.c;
-
-      if(code==="network"&&++errors>=3){
-        return failVoice("连续网络错误");
-      }
-
-      if(!got&&++empty>=5){
-        return failVoice("多次无结果");
-      }
-
+      V.pending=null;
+      V.lastKey="";
+      if(code==="network"&&++errors>=3)return failVoice("连续网络错误");
+      if(code!=="no-speech"&&!got&&++empty>=5)return failVoice("多次无结果");
       V.state="listening";
       V.heard="";
-      V.msg=code+"，重连中";
-
-      logVoice(V.msg);
-
+      V.msg="重连中";
+      logVoice("restart "+code);
       setVoiceStatus();
-
-      retry=setTimeout(
-        spawn,
-        Math.min(
-          4000,
-          250*2**Math.max(errors,empty)
-        )
-      );
+      retry=setTimeout(spawn,Math.min(4000,250*2**Math.max(errors,empty)));
     }
 
     try{
       const r=rec=new Ctor();
-
       r.lang="zh-CN";
       r.continuous=true;
       r.interimResults=true;
       r.maxAlternatives=1;
-
       r.onstart=guard("start",()=>{
         clearTimeout(watch);
-
         V.msg="";
-
         logVoice("start");
-
         setVoiceStatus();
       });
-
       r.onresult=guard("result",e=>{
         clearTimeout(watch);
-
-        if(read(e)){
-          got=true;
-
-          errors=0;
-          empty=0;
-        }
+        if(read(e)){got=true;errors=0;empty=0}
       });
-
-      r.onend=guard("end",()=>{
-        restart("end");
-      });
-
+      r.onend=guard("end",()=>restart("end"));
       r.onnomatch=guard("nomatch",()=>{
-        V.msg="未识别，请重读";
-
+        V.msg="正在定位";
         logVoice("nomatch");
-
         setVoiceStatus();
       });
-
       r.onerror=guard("error",e=>{
         const code=e.error||"unknown";
-
         logVoice("error "+code);
-
-        if(
-          ["network","no-speech","aborted"]
-            .includes(code)
-        ){
+        if(["network","no-speech","aborted"].includes(code)){
           restart(code);
         }else{
-          failVoice(
-            ({
-              "not-allowed":"麦克风权限未获准",
-              "service-not-allowed":"语音服务不可用",
-              "audio-capture":"无法采集声音"
-            })[code]||code
-          );
+          failVoice(({
+            "not-allowed":"麦克风权限未获准",
+            "service-not-allowed":"语音服务不可用",
+            "audio-capture":"无法采集声音"
+          })[code]||code);
         }
       });
-
-      watch=setTimeout(
-        guard("超时",()=>{
-          failVoice("启动超时");
-        }),
-        30000
-      );
-
+      watch=setTimeout(guard("超时",()=>failVoice("启动超时")),30000);
       r.start();
-
     }catch(e){
       failVoice("启动失败 "+e.name);
     }
@@ -1153,98 +1021,49 @@ function startVoice(){
 
   function tick(now){
     voiceRaf=null;
-
-    if(
-      !S.playing||
-      S.mode!=="continuous"||
-      S.driveMode!=="voice"
-    ){
-      return;
-    }
-
+    if(!S.playing||S.mode!=="continuous"||S.driveMode!=="voice")return;
     try{
-      const dt=clamp(
-        (now-t)/1000,
-        0,
-        0.05
-      );
-
+      const dt=clamp((now-t)/1000,0,0.05);
       t=now;
-
       V.frames++;
-
-      V.pred=Math.min(
-        book.length,
-        tracker.predict(now)
-      );
-
-      const target=Math.max(V.pred,V.p);
-
+      // 预测只在已确认位置前方 <1.2 字，且仅调节追赶
+      V.pred=clamp(Math.min(tracker.predict(now),V.c+1.2),0,book.length);
+      let target=V.p;
+      if(V.state==="tracking"&&target>=V.c)target=Math.max(target,V.pred);
+      target=clamp(target,0,book.length);
       V.goal=offsetAt(target);
 
-      // 第一重限速，每秒最多追赶 8 字。
-      const next=chase.step(dt,target,8);
-
-      const old=scroller.getOffsetPx();
-
-      const y=offsetAt(next);
-
-      // 第二重限速，每秒最多 1.5 行。
-      const cap=
-        old+2.25*S.fontSizePx*dt;
-
-      if(y>old){
-        scroller.setOffsetPx(
-          Math.min(y,cap)
-        );
+      if(Math.abs(target-display)>40){
+        // 大跳直接定位
+        display=chase.x=target;
+        scroller.setOffsetPx(offsetAt(target));
+      }else{
+        const speed=Math.max(8,(tracker.rate||3)*2.5);
+        const next=chase.step(dt,target,speed);
+        const old=scroller.getOffsetPx();
+        const y=offsetAt(next);
+        const cap=2.25*S.fontSizePx*dt; // 每秒最多 1.5 行
+        const dy=clamp(y-old,-cap,cap);
+        scroller.setOffsetPx(old+dy);
+        display=chase.x=Math.abs(y-old)>cap
+          ?charAt(scroller.getOffsetPx())
+          :next;
       }
-
-      // 垂直限速生效时，真实显示字符也同步限速。
-      display=chase.x=y>cap
-        ?Math.max(
-           display,
-           Math.min(next,charAt(cap))
-         )
-        :next;
-
       if(now-sync>=150){
         sync=now;
         syncProgress();
         dump();
       }
-
-      // 到达全文末尾且显示追赶完成后再停止。
-      if(
-        V.c===book.length&&
-        limit-scroller.getOffsetPx()<0.1
-      ){
-        scroller.setOffsetPx(limit);
-
-        display=book.length;
-
-        setPlaying(false);
-
-        V.msg="已读完，点重置回到开头";
-
-        setVoiceStatus();
-
-        return;
-      }
-
+      // 到末行继续监听，允许回读，不自动关闭
       voiceRaf=requestAnimationFrame(tick);
-
     }catch(e){
       console.error("tick",e);
-
       failVoice("滚动异常 "+e.name);
     }
   }
 
   spawn();
-
-  if(S.playing){
-    voiceRaf=requestAnimationFrame(tick);
-  }
+  if(S.playing)voiceRaf=requestAnimationFrame(tick);
 }
 
 

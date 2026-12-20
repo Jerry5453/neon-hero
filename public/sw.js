@@ -1,6 +1,6 @@
 // NEON HORIZON 提词器 service worker：离线可打开。
 // 导航 network-first（部署新版立刻生效，离线回退缓存）；静态资源 stale-while-revalidate。
-const CACHE = "neon-teleprompter-v6:"+self.registration.scope;
+const CACHE = "neon-teleprompter-v7:"+self.registration.scope;
 self.addEventListener("install", (e) => {
   e.waitUntil(
     caches.open(CACHE)
