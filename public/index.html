@@ -256,66 +256,72 @@ const scroller=(()=>{
 /* ---------- 语音跟随：归一化+字符级模糊匹配（零分配热路径） ---------- */
 const STRIP=/[\s，。！？、；：「」『』（）()《》〈〉“”‘’"'.,!?;:~～·…—\-_=+*#\/\\|@#$%^&<>`]/g;
 const normalize=s=>s.replace(STRIP,"").toLowerCase();
-function locateRange(scriptNorm,tail,expectedPos,lo,hi){
-  let bestScore=-Infinity,bestEnd=-1,bestRatio=0;
-  const tl=tail.length;
-  for(let end=Math.max(4,lo);end<=Math.min(scriptNorm.length,hi);end++){
-    const segLen=Math.min(tl,end),start=end-segLen,tOff=tl-segLen;
-    const need=Math.max(4,Math.ceil(segLen*0.6));
-    let match=0;
-    for(let i=0;i<segLen;i++){
-      if(scriptNorm.charCodeAt(start+i)===tail.charCodeAt(tOff+i))match++;
-      else if(match+(segLen-i-1)<need)break;
-    }
-    const ratio=match/segLen;
-    if(match<4||ratio<0.6)continue;
-    const score=match-(segLen-match)*1.5-Math.min(6,Math.abs(end-expectedPos)*0.02);
-    if(score>bestScore){bestScore=score;bestEnd=end;bestRatio=ratio}
+/* 锚定匹配：起点只在确认位置 -3~+2 内，禁止全文搜索、禁止回退 */
+function editDist(a,b){
+  const m=a.length,n=b.length;let prev=[],cur=[];
+  for(let j=0;j<=n;j++)prev[j]=j;
+  for(let i=1;i<=m;i++){cur[0]=i;
+    for(let j=1;j<=n;j++)cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    [prev,cur]=[cur,prev];
   }
-  return{end:bestEnd,ratio:bestRatio};
+  return prev[n];
 }
-function locateInScript(scriptNorm,heardTail,expectedPos){
-  const tail=heardTail.slice(-24);
-  if(tail.length<4||!scriptNorm.length)return-1;
-  const win=locateRange(scriptNorm,tail,expectedPos,expectedPos-40,expectedPos+200);
-  if(win.end>0&&win.ratio>=0.72)return win.end;
-  const full=locateRange(scriptNorm,tail,expectedPos,4,scriptNorm.length);
-  return full.end>0?full.end:win.end;
-}
-/* 预测推进+临界阻尼弹簧：掩盖识别延迟，绝不跳变 */
-class VoiceTracker{
-  constructor(){this.matched=0;this.matchedAt=0;this.rate=3.6;this.hasMatch=false}
-  feed(endPos,now){
-    if(this.hasMatch){
-      const dt=(now-this.matchedAt)/1000,delta=endPos-this.matched;
-      if(dt>=0.15&&dt<=4&&delta>=0&&delta<=48){
-        if(delta>=2)this.rate=this.rate*0.62+clamp(delta/dt,0,11)*0.38;
-      }else if(delta<-12||delta>48)this.rate=3.6;
+function matchChunk(scriptNorm,heard,pos){
+  const L=heard.length;if(!L||pos>=scriptNorm.length)return-1;
+  if(L<4)return scriptNorm.startsWith(heard,pos)?pos+L:-1;
+  let best=-1,bestScore=-Infinity;
+  for(let st=Math.max(0,pos-3);st<=Math.min(scriptNorm.length,pos+2);st++){
+    for(let e=Math.max(pos,st+L-2);e<=Math.min(scriptNorm.length,st+L+2,pos+L+2);e++){
+      const seg=scriptNorm.slice(st,e),d=editDist(seg,heard);
+      if(L<=5){if(d!==0||seg.length!==L)continue}
+      else if(d>Math.max(2,Math.floor(L/4))||1-d/Math.max(L,seg.length)<0.72)continue;
+      const score=-d*2-Math.abs(st-pos)*0.3-Math.abs(e-(pos+L))*0.05;
+      if(score>bestScore){bestScore=score;best=e}
     }
+  }
+  return best>pos?best:-1;
+}
+function matchForward(scriptNorm,heard,pos){
+  let cur=pos;
+  for(let i=0;i<heard.length;){
+    const remain=heard.length-i;
+    const take=remain<=12?remain:(remain-12<6?Math.ceil(remain/2):12);
+    const e=matchChunk(scriptNorm,heard.slice(i,i+take),cur);i+=take;
+    if(e<0)break;
+    cur=e;
+  }
+  return cur>pos?cur:-1;
+}
+/* 确认位置/临时预览/预测分离；预测提前 <1.2 字，静音不漂移 */
+class VoiceTracker{
+  constructor(pos){this.reset(pos)}
+  reset(pos){this.matched=pos;this.matchedAt=0;this.rate=0;this.hasMatch=false}
+  feed(endPos,now){
+    const delta=endPos-this.matched;
+    if(delta<=0)return;
+    if(this.hasMatch){
+      const dt=(now-this.matchedAt)/1000;
+      if(dt>=0.15&&dt<=4)this.rate=this.rate*0.7+Math.min(5,delta/dt)*0.3;
+    }else this.rate=3;
     this.matched=endPos;this.matchedAt=now;this.hasMatch=true;
   }
   predict(now){
-    if(!this.hasMatch)return 0;
-    const el=Math.max(0,now-this.matchedAt);
-    const eff=el<=900?el:900+800*(1-Math.exp(-(el-900)/800));
-    return this.matched+Math.min(26,this.rate*eff/1000)+clamp(this.rate*0.6,2,10);
-  }
-  predictVelocity(now){
-    if(!this.hasMatch)return 0;
-    const el=Math.max(0,now-this.matchedAt);
-    if(Math.min(26,this.rate*Math.min(el,900)/1000)>=26)return 0;
-    return el<=900?this.rate:this.rate*Math.exp(-(el-900)/800);
+    if(!this.hasMatch||!this.rate)return this.matched;
+    const t=Math.min(1,Math.max(0,(now-this.matchedAt)/1000));
+    return this.matched+this.rate*0.24*(1-Math.exp(-t/0.24));
   }
 }
+/* 单向限速指数平滑：数学保证不回拉、不过冲 */
 class SmoothChase{
-  constructor(x){this.x=x;this.v=0}
-  step(dtSec,target,targetVel){
-    const dt=clamp(dtSec,0,0.05);if(!dt)return this.x;
-    const a=36*(target-this.x)+12*((targetVel||0)-this.v);
-    this.v=clamp(this.v+a*dt,-1000,1000);this.x+=this.v*dt;return this.x;
+  constructor(x){this.x=x}
+  step(dtSec,target,maxSpeed){
+    const dt=clamp(dtSec,0,0.05);
+    if(!dt||target<=this.x)return this.x;
+    this.x=Math.min(target,this.x+maxSpeed*dt,this.x+(target-this.x)*(1-Math.exp(-8*dt)));
+    return this.x;
   }
 }
-let voiceStop=null,voiceRaf=0;
+let voiceStop=null,voiceRaf=0,voiceReanchor=null;
 function setVoiceStatus(state,matched,heard,message){
   const show=S.driveMode==="voice"||!!message;
   els.voiceStatus.hidden=!show;
@@ -325,6 +331,7 @@ function setVoiceStatus(state,matched,heard,message){
 }
 function stopVoice(){
   if(voiceStop){voiceStop();voiceStop=null}
+  voiceReanchor=null;
   if(voiceRaf){cancelAnimationFrame(voiceRaf);voiceRaf=0}
 }
 function startVoice(){
@@ -341,62 +348,89 @@ function startVoice(){
     setVoiceStatus("error",0,"","此浏览器不支持语音识别（建议 Chrome / Edge / Safari）");
     return;
   }
-  let expectedPos=Math.round(scroller.getProgress()*scriptNorm.length);
-  const tracker=new VoiceTracker();tracker.feed(expectedPos,performance.now());
+  let pos=Math.round(scroller.getProgress()*scriptNorm.length);
+  let preview=pos,lastFinalNorm="",firstAfterRestart=false;
+  const tracker=new VoiceTracker(pos);
   const chase=new SmoothChase(scroller.getOffsetPx());
-  let maxOffsetPx=scroller.getMaxOffsetPx(),lastMaxRefresh=performance.now(),lastStatusAt=0;
-  setVoiceStatus("listening",expectedPos,"");
-  let pendingTail=null,locateTimer=null,lastLocateAt=0;
-  const doLocate=()=>{
-    locateTimer=null;if(!pendingTail)return;
-    const tail=pendingTail;pendingTail=null;lastLocateAt=performance.now();
-    if(S.scriptText!==scriptRaw){scriptRaw=S.scriptText;scriptNorm=normalize(scriptRaw)}
-    if(!scriptNorm)return;
-    const end=locateInScript(scriptNorm,tail.norm,expectedPos),now=performance.now();
-    if(end>0){expectedPos=end;tracker.feed(end,now)}
-    if(now-lastStatusAt>=500){lastStatusAt=now;setVoiceStatus("listening",tracker.matched,tail.raw)}
-  };
-  const rec=new Ctor();
-  rec.lang="zh-CN";rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
-  let stopped=false,finalText="",restartTimer=null,netErrors=0;
-  rec.onresult=e=>{
-    netErrors=0;let interim="";
-    for(let i=e.resultIndex;i<e.results.length;i++){
-      const r=e.results[i];
-      if(r.isFinal)finalText+=r[0].transcript;else interim+=r[0].transcript;
+  let stopped=false,gen=0,rec=null,restartTimer=null,netErrors=0,lastStatusAt=0,lastSyncAt=0;
+  setVoiceStatus("listening",pos,"");
+  const refreshScript=()=>{
+    if(S.scriptText!==scriptRaw){
+      scriptRaw=S.scriptText;scriptNorm=normalize(scriptRaw);
+      pos=Math.round(scroller.getProgress()*scriptNorm.length);
+      preview=pos;tracker.reset(pos);chase.x=scroller.getOffsetPx();lastFinalNorm="";
     }
-    if(finalText.length>400)finalText=finalText.slice(-200);
-    const raw=(finalText+interim).slice(-60);
-    pendingTail={norm:normalize(raw),raw};
-    const wait=90-(performance.now()-lastLocateAt);
-    if(wait<=0)doLocate();
-    else if(!locateTimer)locateTimer=setTimeout(doLocate,wait);
   };
-  const fail=msg=>{stopped=true;setDriveMode("speed");setVoiceStatus("error",0,"",msg)};
-  rec.onerror=e=>{
-    if(stopped)return;
-    if(e.error==="not-allowed"||e.error==="service-not-allowed")fail("麦克风权限被拒绝，语音跟随已关闭");
-    else if(e.error==="network"&&++netErrors>=3)fail("语音识别服务连不上（Chrome 走谷歌服务），已降级回定速滚动");
+  voiceReanchor=()=>{refreshScript();
+    pos=Math.round(scroller.getProgress()*scriptNorm.length);
+    preview=pos;tracker.reset(pos);chase.x=scroller.getOffsetPx();
   };
-  rec.onend=()=>{
-    if(stopped)return;
-    restartTimer=setTimeout(()=>{if(!stopped)try{rec.start()}catch(e){}},250);
+  const fail=msg=>{if(stopped)return;stopped=true;gen++;
+    setDriveMode("speed");setVoiceStatus("error",0,"",msg)};
+  const spawn=()=>{
+    const myGen=++gen;let nextFinal=0;
+    rec=new Ctor();
+    rec.lang="zh-CN";rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=1;
+    const live=()=>!stopped&&myGen===gen;
+    rec.onresult=e=>{
+      if(!live())return;
+      netErrors=0;refreshScript();
+      let interimRaw="";
+      for(let i=0;i<e.results.length;i++){
+        const r=e.results[i];
+        if(r.isFinal){
+          if(i<nextFinal)continue;
+          nextFinal=i+1;
+          const norm=normalize(r[0].transcript);
+          if(firstAfterRestart&&norm&&norm===lastFinalNorm){firstAfterRestart=false;continue}
+          firstAfterRestart=false;
+          if(norm){
+            const end=matchForward(scriptNorm,norm,pos);
+            if(end>pos){pos=end;tracker.feed(end,performance.now())}
+            lastFinalNorm=norm;
+          }
+          preview=pos;
+        }else interimRaw+=r[0].transcript;
+      }
+      const interimNorm=normalize(interimRaw);
+      if(interimNorm.length>=2){
+        const end=matchForward(scriptNorm,interimNorm,pos);
+        preview=end>pos?Math.min(pos+3,end):pos;
+      }else preview=pos;
+      const now=performance.now();
+      if(now-lastStatusAt>=500){lastStatusAt=now;
+        setVoiceStatus("listening",pos,interimRaw||lastFinalNorm)}
+    };
+    rec.onerror=e=>{
+      if(!live())return;
+      if(e.error==="not-allowed"||e.error==="service-not-allowed")fail("麦克风权限被拒绝，语音跟随已关闭");
+      else if(e.error==="network"&&++netErrors>=3)fail("语音识别服务连不上（Chrome 走谷歌服务），已降级回定速滚动");
+    };
+    rec.onend=()=>{
+      if(!live())return;
+      preview=pos;tracker.rate=0;tracker.hasMatch=false;firstAfterRestart=true;
+      restartTimer=setTimeout(()=>{if(!stopped)spawn()},250);
+    };
+    try{rec.start()}catch(e){fail("语音识别启动失败，已降级回定速滚动")}
   };
-  try{rec.start()}catch(e){fail("语音识别启动失败，已降级回定速滚动");return}
+  spawn();
+  if(stopped)return;
   voiceStop=()=>{
-    stopped=true;
+    stopped=true;gen++;
     if(restartTimer)clearTimeout(restartTimer);
-    if(locateTimer)clearTimeout(locateTimer);
-    try{rec.stop()}catch(e){}
+    try{if(rec)rec.stop()}catch(e){}
   };
   let lastT=performance.now();
   const tick=()=>{
     const now=performance.now(),dt=(now-lastT)/1000;lastT=now;
+    refreshScript();
     if(scriptNorm.length>0){
-      if(now-lastMaxRefresh>2000){maxOffsetPx=scroller.getMaxOffsetPx();lastMaxRefresh=now}
-      const pxPerChar=maxOffsetPx/scriptNorm.length;
-      const x=chase.step(dt,tracker.predict(now)*pxPerChar,tracker.predictVelocity(now)*pxPerChar);
-      if(Math.abs(x-scroller.getOffsetPx())>0.05)scroller.setOffsetPx(x);
+      const pxPerChar=scroller.getMaxOffsetPx()/scriptNorm.length;
+      const targetChar=Math.max(tracker.predict(now),Math.min(pos+3,preview));
+      const maxSpeed=Math.min(8*pxPerChar,1.5*1.5*S.fontSizePx);
+      const x=chase.step(dt,targetChar*pxPerChar,maxSpeed);
+      if(x>scroller.getOffsetPx()+0.05)scroller.setOffsetPx(x);
+      if(now-lastSyncAt>=100){lastSyncAt=now;syncProgress()}
     }
     voiceRaf=requestAnimationFrame(tick);
   };
@@ -512,17 +546,18 @@ function setDriveMode(d){
 function handleStep(dir){
   if(S.mode==="continuous")scroller.step(dir);
   else els.viewport.scrollBy({top:dir*els.viewport.clientHeight,behavior:"smooth"});
-  syncProgress();
+  syncProgress();if(voiceReanchor)voiceReanchor();
 }
 function handleReset(){
   if(S.mode==="continuous")scroller.setOffsetPx(0);
   else els.viewport.scrollTo({top:0,behavior:"smooth"});
-  readerRatio=0;syncProgress();
+  readerRatio=0;syncProgress();if(voiceReanchor)voiceReanchor();
 }
 function commitScript(){
   S.inputOpen=false;renderChrome();
   if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
   else els.viewport.scrollTo({top:0});
+  if(voiceReanchor)voiceReanchor();
 }
 
 /* ---------- 稿件库 ---------- */
@@ -544,6 +579,7 @@ function switchScript(s){
   els.scriptInput.value=s.text;renderText();renderLibrary();
   if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
   else els.viewport.scrollTo({top:0});
+  if(voiceReanchor)voiceReanchor();
 }
 function createScript(){
   S.currentScriptId=newScriptId();saveCurrentId();S.scriptText="";
@@ -551,6 +587,7 @@ function createScript(){
   renderText();renderLibrary();renderChrome();
   if(S.mode==="continuous"){scroller.setOffsetPx(0);lastOffset=0}
   else els.viewport.scrollTo({top:0});
+  if(voiceReanchor)voiceReanchor();
 }
 function renameScript(s){
   const name=window.prompt("稿件名",s.title);
@@ -718,7 +755,7 @@ els.viewport.addEventListener("pointermove",e=>{
     if(S.mode==="continuous"&&S.playing){scroller.pause();setPlaying(false)}
   }
   if(d.moved&&S.mode==="continuous"&&!scroller.isPlaying())
-    scroller.setOffsetPx(d.baseOffset-dy);
+    {scroller.setOffsetPx(d.baseOffset-dy);if(voiceReanchor)voiceReanchor()}
 });
 els.viewport.addEventListener("pointerup",()=>{
   clearTimeout(longPressTimer);
