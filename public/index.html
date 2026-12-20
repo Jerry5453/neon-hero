@@ -512,10 +512,12 @@ function setDriveMode(d){
 function handleStep(dir){
   if(S.mode==="continuous")scroller.step(dir);
   else els.viewport.scrollBy({top:dir*els.viewport.clientHeight,behavior:"smooth"});
+  syncProgress();
 }
 function handleReset(){
   if(S.mode==="continuous")scroller.setOffsetPx(0);
   else els.viewport.scrollTo({top:0,behavior:"smooth"});
+  readerRatio=0;syncProgress();
 }
 function commitScript(){
   S.inputOpen=false;renderChrome();
@@ -682,6 +684,7 @@ document.addEventListener("visibilitychange",()=>{
 });
 
 /* ---------- 进度显示与暂停状态整行裁切（4Hz） ---------- */
+let readerRatio=0; /* 持续记录阅读进度比例，横竖屏重排时按此恢复（resize 时尺寸已变，不能现算） */
 function syncProgress(){
   const v=els.viewport;
   const rest=S.mode==="continuous"&&!S.playing&&S.driveMode==="speed";
@@ -691,7 +694,8 @@ function syncProgress(){
   if(v.style.getPropertyValue("--trim")!==cut)v.style.setProperty("--trim",cut);
   let raw=scroller.getProgress();
   if(S.mode==="paging"){const max=v.scrollHeight-v.clientHeight;raw=max>0?v.scrollTop/max:0}
-  const pct=Number.isFinite(raw)?Math.round(100*clamp(raw,0,1)):0;
+  if(Number.isFinite(raw))readerRatio=clamp(raw,0,1);
+  const pct=Math.round(100*readerRatio);
   const label=pct+"%";
   if(els.progress.style.width!==label)els.progress.style.width=label;
   const node=$("progressPct");
@@ -777,6 +781,7 @@ function layoutReader(){
   const text=S.mode==="paging"?els.pageText:els.contText;
   const h=v.clientHeight;
   if(!h)return;
+  const ratio=readerRatio; /* 横竖屏/字号变化后按记录比例恢复阅读位置，不跳行 */
   const padding=parseFloat(getComputedStyle(text).paddingLeft);
   const w=text.clientWidth-2*padding;
   const mobile=smallScreen.matches;
@@ -795,7 +800,8 @@ function layoutReader(){
   v.style.setProperty("--half",half+"px");
   v.style.setProperty("--before",before+"px");
   v.style.setProperty("--after",tailSpace+"px");
-  if(S.mode==="continuous"){v.scrollTop=0;scroller.recompute()}
+  if(S.mode==="continuous"){v.scrollTop=0;scroller.setOffsetPx(ratio*scroller.getMaxOffsetPx())}
+  else v.scrollTop=ratio*Math.max(0,v.scrollHeight-v.clientHeight);
   syncProgress();
 }
 function setFontSize(v){
@@ -807,6 +813,8 @@ const readerObserver=new ResizeObserver(layoutReader);
 readerObserver.observe(els.root);
 readerObserver.observe(els.viewport);
 window.addEventListener("resize",layoutReader);
+window.addEventListener("orientationchange",()=>requestAnimationFrame(layoutReader));
+if(window.visualViewport)visualViewport.addEventListener("resize",layoutReader);
 els.playBtn.onclick=()=>{
   if(!S.scriptText.trim()){S.inputOpen=true;renderChrome();return}
   setPlaying(!S.playing);
