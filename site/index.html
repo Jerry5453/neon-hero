@@ -130,6 +130,20 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
 @media (prefers-reduced-motion:reduce){*{transition:none !important;animation:none !important}
 .tp-text{will-change:auto}
 }
+/* 阅读区域修订版：统一屏幕定位、正文宽度、安全区与控制栏布局 */
+#root{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto;padding-block:calc(var(--t) + 60px) var(--b)}
+#viewport{grid-row:1;position:relative;inset:auto;min-width:0;min-height:0;overflow:hidden;overflow-anchor:none;-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#viewport.paging{overflow-y:auto;touch-action:pan-y;overscroll-behavior:contain;scrollbar-width:none}
+#viewport.paging::-webkit-scrollbar{display:none}
+#footer{grid-row:2;position:relative;inset:auto;min-width:0;margin:12px var(--x) 0;display:grid;grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px;pointer-events:none}
+#footer>*{pointer-events:auto}
+.tp-text,#pageText{width:min(100%,1376px);margin-inline:auto;padding-inline:calc(var(--x) + 40px);padding-block:var(--before,0px) var(--after,0px);font-weight:600;line-height:1.5;text-align:start;white-space:pre-wrap;overflow-wrap:anywhere}
+#guide{position:absolute;inset:var(--eye,35dvh) 0 auto;width:min(1344px,100% - 2 * var(--x));margin-inline:auto;height:4px;border-inline:28px solid var(--selected);transform:translateY(-50%);pointer-events:none}
+#viewport:not(.paging){clip-path:inset(0 0 var(--trim,0px) 0)}
+#viewport.focus{--mask:linear-gradient(to bottom,transparent 0,#000 var(--before),#000 calc(var(--eye) + var(--half)),rgba(0,0,0,.55) calc(100% - 2 * var(--half)),transparent 100%);-webkit-mask-image:var(--mask);mask-image:var(--mask)}
+@media(max-width:700px){.tp-text,#pageText{width:100%;padding-inline:calc(var(--x) + 12px)}
+#guide{width:calc(100% - 2 * (var(--x) - 8px));height:4px;border-inline-width:16px}
+}
 </style>
 </head>
 <body>
@@ -155,7 +169,7 @@ input[type="range"]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;b
   <div class="row"><span class="lab">背景</span><span class="seg"><button class="chip" data-bg="black" aria-pressed="true"> 黑 </button><button class="chip" data-bg="white" aria-pressed="false"> 白 </button><button class="chip" data-bg="neon" aria-pressed="false"> 深空 </button></span></div>
   <div class="row"><span class="lab">镜像</span><button class="switch" id="mirrorBtn" aria-pressed="false" aria-label="镜像"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M12 3V21 M9 6L3 18H9Z M15 6L21 18H15Z "/></svg></button><span id="mirrorLab" class="swLab">关闭</span></div>
   <div class="row"><span class="lab">焦点带</span><button class="switch" id="focusBtn" aria-pressed="true" aria-label="焦点带"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6H18M3 12H21M6 18H18"/></svg></button><span id="focusLab" class="swLab">开</span></div>
-  <div class="row"><span class="lab">预设</span><button class="chip pill" data-preset="black,36"> 演播室 </button><button class="chip pill" data-preset="neon,40"> 深空大字 </button><button class="chip pill" data-preset="white,32"> 白天白底 </button><button class="chip pill" data-preset="black,56"> 大字远读 </button></div>
+  <div class="row"><span class="lab">预设</span><button class="chip pill" data-preset="black,36"> 演播室 </button><button class="chip pill" data-preset="neon,40"> 深空大字 </button><button class="chip pill" data-preset="white,32"> 白天白底 </button><button class="chip pill" data-preset="black,56"> 大字远读 </button><button class="chip pill" id="autoFont" type="button"> 自动字号 </button></div>
   <p class="hint"> 空格 / Enter 播放暂停　↑ ↓ 步进　← → 调速 F 全屏　R 回到开头 </p></div>
   </details></div>
   <label class="slider" title="字号（px）"><span class="top"><svg viewBox="0 0 24 24" aria-hidden="true"><path d=" M2 18L6 8 10 18 M3.5 15H8.5 M11 18L16.5 4 22 18 M13 13H20 "/></svg><output id="fontOut" for="fontSize">32</output></span><input type="range" id="fontSize" aria-label="字号（px）" min="18" max="72" step="2" value="32"></label></div>
@@ -191,6 +205,7 @@ function loadState(){
     if(v.bg==="black"||v.bg==="white"||v.bg==="neon")out.bg=v.bg;
     if(v.mode==="continuous"||v.mode==="paging")out.mode=v.mode;
     if(typeof v.scriptText==="string")out.scriptText=v.scriptText;
+    if(v.manualFonts&&typeof v.manualFonts==="object"&&!Array.isArray(v.manualFonts))out.manualFonts=v.manualFonts;
     return Object.keys(out).length?out:null;
   }catch(e){return null}
 }
@@ -212,7 +227,7 @@ const scroller=(()=>{
   const apply=()=>{el.style.transform="translateY("+(-offset)+"px)"};
   const computeMax=()=>Math.max(0,el.scrollHeight-els.viewport.clientHeight);
   function recompute(){maxOffset=computeMax();if(offset>maxOffset){offset=maxOffset;apply()}}
-  const ro=new ResizeObserver(recompute);ro.observe(els.viewport);ro.observe(el);
+  const ro=new ResizeObserver(recompute);ro.observe(el);
   if(document.fonts)document.fonts.ready.then(recompute).catch(()=>{});
   function tick(t){
     if(!playing)return;
@@ -391,13 +406,14 @@ function startVoice(){
 /* ---------- 直写 DOM 渲染（无框架重渲染） ---------- */
 function renderStats(){
   const n=S.scriptText.replace(/\s/g,"").length;
-  if(!n){els.stats.hidden=true;return}
+  if(!n){els.stats.hidden=true;els.progress.style.width="0%";return}
   const eta=n/Math.max(1,S.wpm);
   const label=eta>=1?eta.toFixed(1)+" 分钟":Math.round(eta*60)+" 秒";
   els.stats.hidden=false;
   els.stats.textContent=" "+n+" 字 · 约 "+label+" · ";
-  const pct=document.createElement("span");pct.id="progressPct";pct.textContent=lastPct+"%";
+  const pct=document.createElement("span");pct.id="progressPct";
   els.stats.appendChild(pct);
+  syncProgress();
 }
 function renderText(){
   const t=S.scriptText||"\n";
@@ -407,7 +423,7 @@ function renderText(){
   renderStats();
   els.commitBtn.disabled=!S.scriptText.trim();
   els.saveToLib.hidden=!(!S.currentScriptId&&S.scriptText.trim());
-  requestAnimationFrame(()=>scroller.recompute());
+  requestAnimationFrame(()=>{scroller.recompute();syncProgress()});
 }
 function pressBtns(attr,val){
   document.querySelectorAll("[data-"+attr+"]").forEach(b=>
@@ -468,6 +484,7 @@ function setPlaying(v){
   S.playing=v;
   els.playBtn.setAttribute("aria-label",v?"暂停":"播放");
   if(v&&S.mode==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
+  syncProgress();
   updateWakeLock();
 }
 function setMode(m){
@@ -476,7 +493,8 @@ function setMode(m){
   S.mode=m;
   if(m==="paging")setDriveMode("speed");
   renderSettings();
-  if(m==="continuous")requestAnimationFrame(()=>scroller.setOffsetPx(lastOffset));
+  layoutReader();
+  if(m==="continuous"){scroller.setOffsetPx(lastOffset);syncProgress()}
   if(S.playing&&m==="continuous"&&S.driveMode==="speed")scroller.play();else scroller.pause();
 }
 function setDriveMode(d){
@@ -646,7 +664,7 @@ function updateWakeLock(){
 function persist(){
   lsSet(KEY,JSON.stringify({
     offsetPx:S.mode==="continuous"?scroller.getOffsetPx():Math.round(els.viewport.scrollTop),
-    wpm:S.wpm,fontSizePx:S.fontSizePx,mirror:S.mirror,bg:S.bg,mode:S.mode,scriptText:S.scriptText}));
+    wpm:S.wpm,fontSizePx:S.fontSizePx,manualFonts:manual,mirror:S.mirror,bg:S.bg,mode:S.mode,scriptText:S.scriptText}));
 }
 setInterval(persist,2000);
 window.addEventListener("pagehide",persist);
@@ -663,17 +681,23 @@ document.addEventListener("visibilitychange",()=>{
   }
 });
 
-/* ---------- 进度直写 DOM（4Hz，零重渲染） ---------- */
-let lastPct=-1;
-setInterval(()=>{
-  let p=0;
-  if(S.mode==="continuous")p=scroller.getProgress();
-  else{const v=els.viewport;p=v.scrollHeight>v.clientHeight?v.scrollTop/(v.scrollHeight-v.clientHeight):0}
-  const pct=Math.round(clamp(p,0,1)*100);
-  if(pct===lastPct)return;lastPct=pct;
-  els.progress.style.width=pct+"%";
-  const el=document.getElementById("progressPct");if(el)el.textContent=pct+"%";
-},250);
+/* ---------- 进度显示与暂停状态整行裁切（4Hz） ---------- */
+function syncProgress(){
+  const v=els.viewport;
+  const rest=S.mode==="continuous"&&!S.playing&&S.driveMode==="speed";
+  const lineHeight=1.5*S.fontSizePx;
+  const trim=rest?(tailSpace+scroller.getOffsetPx())%lineHeight:0;
+  const cut=trim+"px";
+  if(v.style.getPropertyValue("--trim")!==cut)v.style.setProperty("--trim",cut);
+  let raw=scroller.getProgress();
+  if(S.mode==="paging"){const max=v.scrollHeight-v.clientHeight;raw=max>0?v.scrollTop/max:0}
+  const pct=Number.isFinite(raw)?Math.round(100*clamp(raw,0,1)):0;
+  const label=pct+"%";
+  if(els.progress.style.width!==label)els.progress.style.width=label;
+  const node=$("progressPct");
+  if(node&&node.textContent!==label)node.textContent=label;
+}
+setInterval(syncProgress,250);
 
 /* ---------- 手势：单击播放/双击回退/长按面板/拖动 scrub ---------- */
 let downInfo=null,lastTapT=0,singleTapTimer=null,longPressTimer=null;
@@ -743,7 +767,46 @@ function paintRange(el){const p=(el.value-el.min)/(el.max-el.min)*100;
   el.style.background="linear-gradient(90deg,var(--blue) "+p+"%,var(--fill) "+p+"%)";
   el.style.backgroundSize="100% 4px";el.style.backgroundRepeat="no-repeat";el.style.backgroundPosition="center"}
 function setWpm(v){S.wpm=clamp(Math.round(v),20,320);els.wpm.value=S.wpm;els.wpmOut.textContent=S.wpm;paintRange(els.wpm);renderStats()}
-function setFontSize(v){S.fontSizePx=clamp(Math.round(v),18,72);els.fontSize.value=S.fontSizePx;els.fontOut.textContent=S.fontSizePx;paintRange(els.wpm);paintRange(els.fontSize);paintRange(els.fontSize);renderText()}
+/* ---------- 阅读布局与自适应字号 ---------- */
+const smallScreen=matchMedia("(max-width:700px)");
+const fontSlot=()=>smallScreen.matches?"mobile":"desktop";
+const manual={};
+let tailSpace=0;
+function layoutReader(){
+  const v=els.viewport;
+  const text=S.mode==="paging"?els.pageText:els.contText;
+  const h=v.clientHeight;
+  if(!h)return;
+  const padding=parseFloat(getComputedStyle(text).paddingLeft);
+  const w=text.clientWidth-2*padding;
+  const mobile=smallScreen.matches;
+  const auto=mobile?clamp(2*Math.floor((w-2)/26),18,28):clamp(2*Math.floor((w-2)/52),28,52);
+  const size=manual[fontSlot()]??auto;
+  S.fontSizePx=size;
+  els.fontSize.value=size;els.fontOut.textContent=size;paintRange(els.fontSize);
+  els.contText.style.fontSize=size+"px";els.pageText.style.fontSize=size+"px";
+  const half=size*0.75;
+  const top=v.getBoundingClientRect().top-els.root.getBoundingClientRect().top;
+  const target=els.root.clientHeight*0.35-top;
+  const eye=h<2*half?h/2:clamp(target,half,h-half);
+  const before=Math.max(0,eye-half);
+  tailSpace=Math.max(0,h-eye-half);
+  v.style.setProperty("--eye",eye+"px");
+  v.style.setProperty("--half",half+"px");
+  v.style.setProperty("--before",before+"px");
+  v.style.setProperty("--after",tailSpace+"px");
+  if(S.mode==="continuous"){v.scrollTop=0;scroller.recompute()}
+  syncProgress();
+}
+function setFontSize(v){
+  manual[fontSlot()]=clamp(2*Math.round(v/2),18,72);
+  layoutReader();
+}
+$("autoFont").onclick=()=>{delete manual[fontSlot()];layoutReader()};
+const readerObserver=new ResizeObserver(layoutReader);
+readerObserver.observe(els.root);
+readerObserver.observe(els.viewport);
+window.addEventListener("resize",layoutReader);
 els.playBtn.onclick=()=>{
   if(!S.scriptText.trim()){S.inputOpen=true;renderChrome();return}
   setPlaying(!S.playing);
@@ -781,7 +844,7 @@ els.fileInput.onchange=e=>{
   S.library=loadLibrary();
   S.currentScriptId=lsGet(CUR_KEY);
   const saved=loadState();
-  let restoreOffset=null;
+  let restoreOffset=0;
   if(saved){
     if(saved.wpm!=null)S.wpm=saved.wpm;
     if(saved.fontSizePx!=null)S.fontSizePx=saved.fontSizePx;
@@ -789,16 +852,22 @@ els.fileInput.onchange=e=>{
     if(saved.bg)S.bg=saved.bg;
     if(saved.mode)S.mode=saved.mode;
     if(saved.scriptText)S.scriptText=saved.scriptText;
-    restoreOffset=saved.offsetPx!=null?Math.max(0,saved.offsetPx):0;
+    if(Number.isFinite(saved.offsetPx))restoreOffset=Math.max(0,saved.offsetPx);
+  }
+  if(saved?.manualFonts){
+    for(const key of ["mobile","desktop"]){
+      const n=saved.manualFonts[key];
+      if(Number.isFinite(n))manual[key]=clamp(2*Math.round(n/2),18,72);
+    }
+  }else if(saved?.fontSizePx&&![32,36].includes(saved.fontSizePx)){
+    manual.desktop=clamp(2*Math.round(saved.fontSizePx/2),18,72);
   }
   els.scriptInput.value=S.scriptText;
   renderSettings();renderText();renderLibrary();renderChrome();
-  if(restoreOffset!=null){
-    requestAnimationFrame(()=>{
-      if(S.mode==="continuous"){scroller.setOffsetPx(restoreOffset);lastOffset=restoreOffset}
-      else requestAnimationFrame(()=>{els.viewport.scrollTop=restoreOffset});
-    });
-  }
+  layoutReader();
+  if(S.mode==="continuous"){scroller.setOffsetPx(restoreOffset);lastOffset=scroller.getOffsetPx()}
+  else els.viewport.scrollTop=restoreOffset;
+  syncProgress();
   if("serviceWorker"in navigator)
     navigator.serviceWorker.register(new URL("sw.js",location.href)).catch(()=>{});
 })();
